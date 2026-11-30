@@ -5,7 +5,7 @@ description: Review a Renovate PR that bumps Creality Print (ARG CREALITYPRINT_V
 
 # Review a Creality Print update PR
 
-Goal: tell the user whether the new release is safe to merge, what changes for this image, and bring the docs in line with it. Selkies base-image PRs need different checks and are not covered here.
+Goal: tell the user whether the new release is safe to merge, what changes for this image, and bring the docs in line with it. Selkies base-image PRs have their own skill, `base-image-update`.
 
 ## 1. Gather
 
