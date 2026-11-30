@@ -41,13 +41,13 @@ jobs:
     # (custom manager in renovate.json).
     env:
       # renovate: datasource=docker depName=rhysd/actionlint
-      ACTIONLINT_VERSION: "1.7.4"
+      ACTIONLINT_VERSION: "1.7.12"
       # renovate: datasource=docker depName=koalaman/shellcheck
-      SHELLCHECK_VERSION: "v0.10.0"
+      SHELLCHECK_VERSION: "v0.11.0"
       # renovate: datasource=docker depName=hadolint/hadolint
-      HADOLINT_VERSION: "v2.12.0"
+      HADOLINT_VERSION: "v2.15.1"
       # renovate: datasource=docker depName=renovate/renovate
-      RENOVATE_VERSION: "41"
+      RENOVATE_VERSION: "45"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
