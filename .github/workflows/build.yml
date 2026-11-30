@@ -60,6 +60,7 @@ jobs:
             build/fetch-crealityprint.sh \
             build/patch-selkies.sh \
             .claude/skills/crealityprint-update/gather.sh \
+            .claude/skills/base-image-update/gather.sh \
             tests/smoke.sh \
             tests/run-e2e.sh \
             tests/e2e-summary.sh \
