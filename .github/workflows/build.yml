@@ -43,7 +43,7 @@ jobs:
       # renovate: datasource=docker depName=rhysd/actionlint
       ACTIONLINT_VERSION: "1.7.12"
       # renovate: datasource=docker depName=koalaman/shellcheck
-      SHELLCHECK_VERSION: "v0.11.0"
+      SHELLCHECK_VERSION: "v0.12.0"
       # renovate: datasource=docker depName=hadolint/hadolint
       HADOLINT_VERSION: "v2.15.1"
       # renovate: datasource=docker depName=renovate/renovate
@@ -287,7 +287,7 @@ jobs:
             echo "found=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: steps.blobs.outputs.found == 'true'
         with:
           node-version: 26
