@@ -62,7 +62,7 @@ wait_for() {
 }
 
 init_done() {
-  docker logs "$container_name" 2>&1 | grep -q 'ls.io-init\] done'
+  grep -q 'ls.io-init\] done' < <(docker logs "$container_name" 2>&1)
 }
 
 # Running as the desktop user (abc), not root.
