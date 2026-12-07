@@ -3,7 +3,7 @@
 How the image uses a GPU, what it buys, and what happens without one.
 
 Tags: **[V]** verified (seen in source, or tested with this image or its research builds), **[I]** inferred.
-Verified against: selkies 2.2.1, pixelflux 2.2.3, Mesa 25.0.7, Creality Print 7.3.1, on `baseimage-selkies:debiantrixie`, Intel UHD 630 host.
+Verified against: Selkies 2.3.0, Mesa 25.0.7, Creality Print 7.3.3, on `baseimage-selkies:debiantrixie`, Intel UHD 630 host, for the stack, GPU rendering and VA-API encoding (`gpu.spec.js`). The measurements (CPU, frame rates, long sessions) were taken on Selkies 2.2.1 with Creality Print 7.3.1, where labwc sat between the compositor and Xwayland.
 
 - **Intel/AMD: pass `--device /dev/dri:/dev/dri`, nothing else.** The base image's init scripts map the device groups and pick the render node. The app then renders its 3D view on the GPU, and the stream is encoded with zero-copy VA-API H.264 [V, UHD 630].
 - **The GPU does two separate jobs**: the app's OpenGL rendering and the stream encoding. Rendering is the big saving. Orbiting a 640k-triangle model costs about 3.1–3.3 cores at 12–15 frames/s without a GPU, and 0.55–0.65 cores at about 55 frames/s with one, with a 1600×900 or a 3200×1800 stream alike [V].
@@ -23,18 +23,18 @@ Verified against: selkies 2.2.1, pixelflux 2.2.3, Mesa 25.0.7, Creality Print 7.
 
 ## Who draws and who captures
 
-In Wayland mode [V: config and process tree; render-node sharing seen in which processes hold the node]:
+In Wayland mode [V: config, process tree and the session's GPU log]:
 
 ```
-selkies (python) ── in process ── pixelflux: headless Wayland compositor (socket wayland-1)
+selkies (server) ── in process ── pixelflux: headless Wayland compositor (socket wayland-0) + selkies-wm
                                    renders on DRINODE with GLES, or in software (Pixman)
-labwc (nested client of wayland-1) ── Xwayland :0 ── Creality Print (GDK_BACKEND=x11, GLX)
+                 ── Xwayland :0 (started by selkies-wm) ── Creality Print (GDK_BACKEND=x11, GLX)
 ```
 
-- pixelflux advertises its render node in the `linux-dmabuf` feedback. labwc and Xwayland therefore render on the same GPU, and Xwayland gets glamor/DRI3, so GLX clients load Mesa's hardware driver (`iris` on the UHD 630).
-- With the GPU, the processes holding `/dev/dri/renderD128` are selkies (compositor and encoder), labwc, Xwayland, CrealityPrint and WebKitWebProcess [V].
+- pixelflux advertises its render node in the `linux-dmabuf` feedback. Xwayland therefore renders on the same GPU with glamor/DRI3, so GLX clients load Mesa's hardware driver (`iris` on the UHD 630).
+- At start the session logs the GPU it found (`GPU: Mesa Intel(R) UHD Graphics 630 (CFL GT2) on /dev/dri/renderD128`) and pixelflux the codecs it can encode on it (`Render node 0 encodes H264, VP8, H265 on vaapi.`) [V].
 - pixelflux logs its choice: `[Wayland] Renderer: GL on /dev/dri/renderD128.`, `[Wayland] Renderer: software (Pixman), no render node.`, or `GPU renderer failed to initialize (…); rendering in software (Pixman).` [V].
-- **X11 mode** (`PIXELFLUX_WAYLAND=false`) also works with the GPU [V]. It runs Xvfb `:1` (XLibre 25.2.2 from linuxserver/selkies-layers, with glamor, DRI3 and LinuxServer patches) on `DRINODE`, else the NVIDIA node, else the first `renderD*`. The log shows `**** Xvfb using DRI3 on /dev/dri/renderD128 (i915) ****` and `[X11] Zero-copy capture (DRI3): … encoded in place on VAAPI.`, and `glxinfo -B` on `:1` reports the UHD 630. The app's autostart then lives in the openbox config. lsio no longer develops X11 acceleration and answers DRI3 choppiness reports with "use Wayland mode" (baseimage #42, #115, #145).
+- **X11 mode** (`PIXELFLUX_WAYLAND=false`) runs the bundle's Xvfb `:1` with the window manager on X11. It worked with the GPU on the previous base (XLibre Xvfb with DRI3, zero-copy VA-API); not tried on this one. lsio no longer develops X11 acceleration and answers DRI3 choppiness reports with "use Wayland mode" (baseimage #42, #115, #145).
 - No VirtualGL anywhere in the stack [V].
 
 ## Two jobs: rendering and encoding
@@ -45,7 +45,7 @@ labwc (nested client of wayland-1) ── Xwayland :0 ── Creality Print (GDK
 | Device variable | `DRINODE` (alias `SELKIES_RENDER_DRI`) | `DRI_NODE` (alias `SELKIES_ENCODE_DRI`); `SELKIES_GPU_ID=-1` disables hardware encode |
 | Force CPU | Don't mount the device; X11 mode: `DISABLE_DRI3=true`; app only: `LIBGL_ALWAYS_SOFTWARE=1` in the app's environment | `SELKIES_USE_CPU=true` (lockable as `true\|locked`), or the sidebar switch |
 
-- The two variable names differ by one underscore. Both come from selkies `settings.py` [V].
+- The two variable names differ by one underscore. Selkies' own names are `SELKIES_RENDER_DRI` and `SELKIES_ENCODE_DRI` (`selkies --help`) [V].
 - **Zero copy** needs the render and encode node to be the same device. Frames then go from the render buffer into the encoder as a DMA-BUF. pixelflux logs `[Wayland] Zero-copy capture: … encoded in place on VAAPI.`, or `[Wayland] Readback capture: …` with the reason (`no GPU renderer`, `software encoding selected`, `the encode node is another GPU`, `JPEG encodes on the CPU`, …) [V].
 - On a multi-GPU host, set `DRINODE` and `DRI_NODE` to the same node [I: single-GPU host only].
 - The two jobs switch independently [V]: `SELKIES_USE_CPU=true` keeps GPU rendering with x264 readback; `LIBGL_ALWAYS_SOFTWARE=1` for the app keeps zero-copy VA-API with the app on llvmpipe.
@@ -55,7 +55,7 @@ labwc (nested client of wayland-1) ── Xwayland :0 ── Creality Print (GDK
 - **`init-video`** [V]:
   - For each device in `/dev/dri` and `/dev/dvb` that `abc` can't use, it creates a group with the device's GID (random name `video…`) and adds `abc`, or runs `chmod g+rw`. That is why no `--group-add` is needed.
   - It writes `AUTO_GPU=true` when a render node exists and none of `AUTO_GPU`, `DRI_NODE`, `DRINODE` is set.
-  - It probes for the Intel i965 VA driver with `vainfo` (see Intel pitfalls). Today's base doesn't ship `vainfo`, and the image purges it in case a later base does (the Rust Selkies base does), so the probe never fires.
+  - It probes for the Intel i965 VA driver with `vainfo` (see Intel pitfalls). The base ships `vainfo`; the image purges it, so the probe never fires.
 - **`init-selkies-config`** [V]: on a non-NVIDIA host with exactly one render node, it sets `DRI_NODE=/dev/dri/renderD128`, and in Wayland mode also `DRINODE`. It does this whatever `AUTO_GPU` says.
 - What they decided ends up in `/run/s6/container_environment/` (`DRINODE`, `DRI_NODE`, `AUTO_GPU`, `LIBVA_DRIVER_NAME`, `__GLX_VENDOR_LIBRARY_NAME`).
 
@@ -69,7 +69,7 @@ labwc (nested client of wayland-1) ── Xwayland :0 ── Creality Print (GDK
 
 ## Measured cost (Intel UHD 630)
 
-Setup [V]: i9-9900K (16 threads), 31 GiB RAM, Arch Linux, kernel 7.3.5. Research build of this image's recipe (versions above). Stream locked to 1600×900 with `SELKIES_MANUAL_WIDTH`/`HEIGHT`. Workload: a 640,000-triangle sphere (32 MB STL), orbited by headless Google Chrome with a continuous **right-drag** (a left-drag on empty space draws a selection box). Counters over 30 s mid-orbit: container CPU from the cgroup, per-process CPU, per-process GPU engine time from i915 DRM fdinfo, and `eth0` transmit as a proxy for stream throughput. Other containers ran on the host at the same time; repeats agree within about ±10 %.
+Setup [V]: i9-9900K (16 threads), 31 GiB RAM, Arch Linux, kernel 7.3.5. Research build of this image's recipe on Selkies 2.2.1, with labwc (see Verified against). Stream locked to 1600×900 with `SELKIES_MANUAL_WIDTH`/`HEIGHT`. Workload: a 640,000-triangle sphere (32 MB STL), orbited by headless Google Chrome with a continuous **right-drag** (a left-drag on empty space draws a selection box). Counters over 30 s mid-orbit: container CPU from the cgroup, per-process CPU, per-process GPU engine time from i915 DRM fdinfo, and `eth0` transmit as a proxy for stream throughput. Other containers ran on the host at the same time; repeats agree within about ±10 %.
 
 Prepare view, orbiting (100 % = one core):
 
@@ -81,7 +81,7 @@ Prepare view, orbiting (100 % = one core):
 | T4 T2 + app `LIBGL_ALWAYS_SOFTWARE=1` | llvmpipe | VA-API, zero copy | 280 % | 273 % | 3 % | 0 / 1.5 % | 1.1 Mbit/s |
 | T5 T2 + i965 VA driver | iris | VA-API (i965) | 68 % | 44 % | 12 % | 34 % / 15 % | 0.07 Mbit/s, **black** |
 
-Input latency, from a mouse move in the browser to the decoded frame that shows it, was a 41–44 ms median with the GPU [V, Rust Selkies trial's measurement of today's image].
+Input latency, from a mouse move in the browser to the decoded frame that shows it, was a 41–44 ms median with the GPU [V, Selkies 2.2.1; 33–39 ms in the Rust trial on the base's `dev` tag].
 
 G-code Preview after slicing the sphere (148 layers), same orbit: 69 % container CPU with the GPU, 214 % without [V].
 
@@ -99,7 +99,7 @@ A second series measured the effect of the browser window's size [V]. Same host 
 | 1600×900 | 0.65 cores | 0.43, 0.12 | ~54 | 3.08 cores | 2.92, 0.11 | ~14.5 |
 | 3200×1800 | 0.53 cores | 0.33, 0.13 | ~56 | 3.32 cores | 2.89, 0.28 | ~11.7 |
 
-- **The stream size hardly matters.** At device pixel ratio 2 the app's layout was the same as at 1, because Selkies' default UI Scaling (200 % on such a browser) has labwc stretch the app: it still rendered at 1600×900, and only the stream was 3200×1800 [I, from the identical layout; see [hidpi.md](hidpi.md)]. Without a GPU the app's llvmpipe rendering stays at about 2.9 cores, and the frame rate drops instead. The extra 0.24 cores at 3200×1800 are x264 in selkies and labwc.
+- **The stream size hardly matters.** At device pixel ratio 2 the app's layout was the same as at 1, because Selkies' default UI Scaling (200 % on such a browser) has the compositor stretch the app: it still rendered at 1600×900, and only the stream was 3200×1800 [I, from the identical layout; see [hidpi.md](hidpi.md)]. Without a GPU the app's llvmpipe rendering stays at about 2.9 cores, and the frame rate drops instead. The extra 0.24 cores at 3200×1800 were x264 in Selkies and labwc on the 2.2.1 base.
 - Rendering the app itself at full resolution (`CP_UI_SCALE=2`) costs more without a GPU: see [hidpi.md](hidpi.md). Compare numbers only within one series.
 - With the GPU, 3200×1800 used slightly less app CPU than 1600×900 at a similar frame rate; why is unknown.
 - At 1600×900 the GPU figure matches the table above; the no-GPU figure is higher (3.08 vs 2.45–2.61 cores), from the different orbit.
@@ -127,7 +127,7 @@ A second series measured the effect of the browser window's size [V]. Same host 
 
 ## Intel pitfalls
 
-- **Never install `vainfo`** [V]. The build purges it (a no-op while the base doesn't ship it), and the smoke test fails if it is present. With it present, `init-video`'s probe logs `**** Intel i965 driver required for this GPU ****` and exports `LIBVA_DRIVER_NAME=i965`. On the UHD 630 pixelflux then reports a working zero-copy encoder, but the browser shows a black picture (0.07 Mbit/s, video engine 15 % busy, no errors). VP9 on i965 was black too. The default iHD driver works, and the VPP failure behind the probe (baseimage #170) doesn't happen with iHD. `-e LIBVA_DRIVER_NAME=iHD` can't override it, because `init-video` writes the s6 environment after reading the user's. For VA-API debugging, install `vainfo` ad hoc with `docker exec` after init has run.
+- **Never install `vainfo`** [V]. The base ships it, the build purges it, and the smoke test fails if it is present. With it present, `init-video`'s probe logs `**** Intel i965 driver required for this GPU ****` and exports `LIBVA_DRIVER_NAME=i965`. On the UHD 630 pixelflux then reports a working zero-copy encoder, but the browser shows a black picture (0.07 Mbit/s, video engine 15 % busy, no errors). VP9 on i965 was black too. The default iHD driver works, and the VPP failure behind the probe (baseimage #170) doesn't happen with iHD. `-e LIBVA_DRIVER_NAME=iHD` can't override it, because `init-video` writes the s6 environment after reading the user's. For VA-API debugging, install `vainfo` ad hoc with `docker exec` after init has run.
 - **`AUTO_GPU=false` does not disable the GPU** on a single-GPU host [V]. `init-selkies-config` still sets both nodes, and the log still shows GL rendering and zero-copy VA-API. To run without the GPU, don't mount `/dev/dri`. The lsio docs and docker-orcaslicer README say otherwise.
 - lsio reports rendering glitches at odd resolutions with Intel zero-copy VA-API (docker-orcaslicer #28), and an Intel-only menu breakage fixed in Selkies 2.1.0 (docker-orcaslicer #43). Not seen here.
 

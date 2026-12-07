@@ -12,11 +12,6 @@
 set -euo pipefail
 
 readonly base_repo="linuxserver/docker-baseimage-selkies"
-# Builds the labwc, Xvfb and wtype layers the base copies in at build time, unversioned.
-readonly layers_repo="linuxserver/selkies-layers"
-# Its files that can reach a debiantrixie base: the debian Dockerfiles and patches, and shared scripts.
-readonly layers_paths_for_this_base='debian|^build\.sh$|^scripts/|^bases\.yml$'
-readonly max_layer_commits=30
 readonly selkies_org="selkies-project"
 readonly pr_label="base-image-update"
 readonly package_list_file="package_versions.txt"
@@ -32,26 +27,23 @@ pulled_images=()
 
 # Base repo files that touch what the image relies on (docs/research/base-image.md).
 readonly watched_base_paths=(
-  '^Dockerfile$'                                  # Selkies/pixelflux/pcmflux pins, selkies-layers, packages
-  '^root/etc/s6-overlay/s6-rc\.d/init-selkies'    # launch contract, interposers, derived env
-  '^root/etc/s6-overlay/s6-rc\.d/init-nginx'      # ports, cert, SUBFOLDER, FILE_MANAGER_PATH
+  '^Dockerfile$'                                  # SELKIES_RELEASE (the bundle), packages, image env
+  '^root/etc/s6-overlay/s6-rc\.d/init-selkies'    # launch contract, menus, interposers, derived env
   '^root/etc/s6-overlay/s6-rc\.d/init-video'      # GPU node and VA driver choice
   '^root/etc/s6-overlay/s6-rc\.d/init-config'     # where our init units hook in
-  '^root/etc/s6-overlay/s6-rc\.d/svc-(dbus|de|selkies|watchdog)/' # overridden or depended on
-  '^root/defaults/'                               # startwm_wayland.sh, labwc.xml, autostart, menus
+  '^root/etc/s6-overlay/s6-rc\.d/svc-(selkies|app-exit)/' # depended on; the app restarters
+  '^root/defaults/'                               # startwm_wayland.sh, autostart
   '^readme-vars\.yml$'                            # documented options: new opt-ins show up here
   '^README\.md$'
 )
 
 # Packages whose change can affect the image (name regex, matched against the whole name).
 readonly watched_packages=(
-  'selkies|pixelflux|pcmflux'                     # the Python server our patch applies to
   'mesa-.*|libgl1-mesa-dri|libegl-mesa0|libglx-mesa0|libllvm[0-9]+|intel-media-va-driver.*|i965-va-driver.*|libva[0-9a-z-]*' # GPU and llvmpipe; Mesa 26 risks Creality Print #604
   'libgtk-3-0.*|libpango.*|libglib2\.0-0.*|libcairo2|libharfbuzz0b|libsoup-3\.0-0|libwebkit2gtk.*' # ABI the AppImage takes from the host
   'fonts-.*|fontconfig|libfreetype6'              # a variable UI font crashes the app
-  'xwayland|xserver-.*'                           # display (labwc and Xvfb: see the components section)
-  'python3'                                       # the /lsiopy venv
-  'nginx|pulseaudio|dbus|dbus-x11'                # services and the session-bus autolaunch
+  'xwayland|xserver-.*'                           # display (the bundle's own X servers: see the components section)
+  'dbus|dbus-x11'                                 # the session bus (the bundle runs its own daemon)
   'vainfo'                                        # must stay absent (docs/research/gpu.md)
 )
 
@@ -174,7 +166,7 @@ print_refs() {
   echo "old: ${old_ref}"
   echo "new: ${new_ref}"
   if [ "$(tag_of_ref "$old_ref")" != "$(tag_of_ref "$new_ref")" ]; then
-    warn "the tag changed ($(tag_of_ref "$old_ref") -> $(tag_of_ref "$new_ref")): a flavour switch; check renovate.json still matches and see docs/research/selkies-rust.md"
+    warn "the tag changed ($(tag_of_ref "$old_ref") -> $(tag_of_ref "$new_ref")): a flavour switch; check renovate.json still matches and see docs/research/base-image.md (Flavours and tags)"
   fi
 }
 
@@ -208,9 +200,9 @@ print_base_repo_diff() {
   log_section "Base repo diff ${old_rev:0:9}...${new_rev:0:9}"
   local compare_status
   compare_status="$(jq -r '.status' "$compare_file")"
-  # Same revision: the new digest comes only from Debian packages or the floating selkies-layers.
+  # Same revision: the new digest comes only from Debian packages or a re-fetched Selkies bundle.
   if [ "$compare_status" = "identical" ] || [ "$compare_status" = "behind" ]; then
-    warn "the new image's revision is ${compare_status} to the old one's: the change is in the packages or the selkies-layers images, not the base repo"
+    warn "the new image's revision is ${compare_status} to the old one's: the change is in the packages or the Selkies bundle, not the base repo"
   fi
   jq -r '
     "status: \(.status)  ahead by: \(.ahead_by)  behind by: \(.behind_by)",
@@ -242,29 +234,6 @@ print_base_repo_diff() {
     | print_or_none
 }
 
-# A changed labwc, Xvfb or wtype checksum points here: the layer was rebuilt between the two base builds.
-print_layer_commits() {
-  local since_time="$1"
-  local until_time="$2"
-  log_section "${layers_repo} commits between the two base builds (files for this base)"
-  local commit_shas
-  commit_shas="$(
-    gh api --method GET "repos/${layers_repo}/commits" \
-      -f since="$since_time" \
-      -f until="$until_time" \
-      -f per_page="$max_layer_commits" \
-      --jq '.[].sha'
-  )"
-  local commit_sha
-  for commit_sha in $commit_shas; do
-    gh api "repos/${layers_repo}/commits/${commit_sha}" \
-      | jq -r --arg relevant "$layers_paths_for_this_base" '
-        [.files[].filename | select(test($relevant))] as $relevant_files
-        | "\(.sha[0:9]) \(.commit.author.date[0:10]) \(.commit.message | split("\n")[0])",
-          (if ($relevant_files | length) == 0 then "    (no files for this base)" else ($relevant_files[] | "    \(.)") end)'
-  done | print_or_none
-}
-
 # Upper-case names that appear in added lines only: candidates for new options or opt-ins.
 print_new_variable_names() {
   local compare_file="$1"
@@ -290,14 +259,13 @@ extract_names_from_patch_lines() {
 }
 
 # Runs inside a base image and prints "<type>\t<name>\t<version>" lines: every deb package, the
-# Python packages of Selkies' venv, and components no package manager knows about. labwc, Xvfb and
-# wtype are copied from floating selkies-layers images over their debs, so their version and
-# checksum are read from the binaries that actually run.
+# Python packages of the base's venv, and components no package manager knows about: the Selkies
+# bundle in /opt/selkies (server, web client, window manager, and its own Xwayland, Xvfb, dbus and
+# PulseAudio), whose binaries are checksummed because a rebuild keeps the version.
 inventory_script() {
   cat <<'EOF'
 dpkg-query -W -f 'deb\t${Package}\t${Version}\n'
 
-# Absent on the Rust base, which has no Python Selkies.
 if [ -x /lsiopy/bin/python3 ]; then
   /lsiopy/bin/python3 - <<'PY'
 import importlib.metadata as metadata
@@ -306,26 +274,19 @@ for distribution in metadata.distributions():
 PY
 fi
 
-if command -v labwc > /dev/null; then
-  printf 'component\tlabwc\t%s\n' "$(labwc --version | awk '{print $2}')"
+# "selkies 2.3.0 (pixelflux 2.3.0 (...), pcmflux 2.3.0)": one version for all three.
+bundle_dir=/opt/selkies
+if [ -x "${bundle_dir}/bin/selkies" ]; then
+  printf 'component\tselkies\t%s\n' "$("${bundle_dir}/bin/selkies" --version | awk 'NR == 1 {print $2}')"
 fi
 
-# Xvfb (XLibre) has no version flag; a checksum still shows a rebuild or a new patch.
-for binary in labwc Xvfb Xwayland wtype; do
-  binary_path="$(command -v "$binary" || true)"
-  if [ -n "$binary_path" ]; then
-    printf 'component\t%s-sha256\t%s\n' "$binary" "$(sha256sum "$binary_path" | cut -c1-12)"
-  fi
-done
-
-# The web client and interposers are built from Selkies source in the base's own build. The
-# dashboard's gamepad database (jsdb) is downloaded fresh on every build, so it is left out.
+# A checksum shows a rebuild or a new patch where the version stays the same.
 print_tree_checksum() {
   local component_name="$1"
   shift
   local tree_checksum
   tree_checksum="$(
-    find "$@" -path '*/jsdb' -prune -o -type f -exec sha256sum {} + 2> /dev/null \
+    find "$@" -type f -exec sha256sum {} + 2> /dev/null \
       | awk '{print $1}' \
       | sort \
       | sha256sum \
@@ -333,9 +294,14 @@ print_tree_checksum() {
   )"
   printf 'component\t%s-sha256\t%s\n' "$component_name" "$tree_checksum"
 }
-if [ -d /usr/share/selkies ]; then
-  print_tree_checksum selkies-web-client /usr/share/selkies
-  print_tree_checksum selkies-interposers /usr/lib/selkies_*
+for binary in bin/selkies libexec/selkies/Xwayland libexec/selkies/Xvfb libexec/selkies/dbus-daemon; do
+  if [ -f "${bundle_dir}/${binary}" ]; then
+    printf 'component\t%s-sha256\t%s\n' "${binary##*/}" "$(sha256sum "${bundle_dir}/${binary}" | cut -c1-12)"
+  fi
+done
+if [ -d "$bundle_dir" ]; then
+  print_tree_checksum selkies-bundle "$bundle_dir"
+  print_tree_checksum selkies-interposers "${bundle_dir}/lib/selkies/preload"
 fi
 
 printf 'component\tdebian\t%s\n' "$(cat /etc/debian_version)"
@@ -391,8 +357,6 @@ print_package_changes() {
   watched="^($(join_regex "${watched_packages[@]}"))$"
 
   log_section "Components outside the package manager (read from both images)"
-  echo "labwc and Xvfb here are the binaries that run; the labwc and xvfb debs are overwritten."
-  echo
   jq -r -n --slurpfile old "$old_packages" --slurpfile new "$new_packages" '
     $old[0] as $o | $new[0] as $n
     | (($o | keys) + ($n | keys) | unique)[]
@@ -426,8 +390,8 @@ check_packages() {
   if jq -e 'has("deb\tvainfo")' "$new_packages" > /dev/null; then
     warn "vainfo is in the new base; the build purges it, check the purge still runs (docs/research/gpu.md)"
   fi
-  if ! jq -e 'has("python\tselkies")' "$new_packages" > /dev/null; then
-    warn "no Python selkies package: the Rust switch (docs/research/selkies-rust.md, Migration checklist)"
+  if ! jq -e 'has("component\tselkies")' "$new_packages" > /dev/null; then
+    warn "no Selkies bundle in /opt/selkies: the base changed how it ships Selkies (docs/research/base-image.md)"
   fi
   local added_fonts
   added_fonts="$(jq -r '.[] | select(.old == "-" and (.name | startswith("fonts-"))) | .name' "$changes_file")"
@@ -445,36 +409,31 @@ check_packages() {
 # Release notes for every new Selkies component version, and the upstream release list.
 print_selkies_upstream() {
   local changes_file="$1"
-  # Rust builds are per-commit prereleases, so stable releases are listed on their own.
-  log_section "Selkies stable releases (the base's version is in the package list)"
+  # main builds are per-commit prereleases, so stable releases are listed on their own.
+  log_section "Selkies stable releases (the base's version is in the components section)"
   gh release list --repo "${selkies_org}/selkies" --exclude-pre-releases --limit 3
   echo
   echo "newest release, prereleases included:"
   gh release list --repo "${selkies_org}/selkies" --limit 1
 
-  log_section "Release notes of changed Selkies components"
-  local component new_versions version release_notes
-  local printed_any=false
-  for component in selkies pixelflux pcmflux; do
-    new_versions="$(
-      jq -r --arg name "$component" \
-        '.[] | select(.type == "python" and .name == $name and .new != "-") | .new' "$changes_file"
-    )"
-    for version in ${new_versions//,/ }; do
-      printed_any=true
-      echo "===== ${component} ${version}"
-      if ! release_notes="$(
-        gh api "repos/${selkies_org}/${component}/releases/tags/${version}" --jq '.body // ""' 2> /dev/null
-      )"; then
-        echo "no release tagged ${version}"
-        continue
-      fi
-      echo "$release_notes" | print_capped "$max_release_note_lines" | print_or_none
-    done
-  done
-  if [ "$printed_any" = false ]; then
-    echo "none (selkies, pixelflux and pcmflux unchanged)"
+  # pixelflux and pcmflux are released with Selkies, at the same version.
+  log_section "Release notes of a changed Selkies version"
+  local new_version release_notes
+  new_version="$(
+    jq -r '.[] | select(.type == "component" and .name == "selkies" and .new != "-") | .new' "$changes_file"
+  )"
+  if [ -z "$new_version" ]; then
+    echo "none (Selkies unchanged)"
+    return
   fi
+  echo "===== selkies ${new_version}"
+  if ! release_notes="$(
+    gh api "repos/${selkies_org}/selkies/releases/tags/${new_version}" --jq '.body // ""' 2> /dev/null
+  )"; then
+    echo "no release tagged ${new_version}"
+    return
+  fi
+  echo "$release_notes" | print_capped "$max_release_note_lines" | print_or_none
 }
 
 # The base issues the image's docs rely on: a fix may change a documented workaround.
@@ -606,7 +565,6 @@ main() {
   print_image_labels "$old_labels" "$new_labels"
   print_base_repo_diff "$old_rev" "$new_rev" "$compare_file"
   print_new_variable_names "$compare_file"
-  print_layer_commits "$old_created" "$(label_value "$new_labels" org.opencontainers.image.created)"
   print_package_changes "$old_packages" "$new_packages" "$changes_file"
   print_selkies_upstream "$changes_file"
   print_documented_issues

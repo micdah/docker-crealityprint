@@ -35,7 +35,7 @@
       "schedule": ["before 6am on monday"]
     },
     {
-      "description": "The Selkies base image gets its own weekly PR, on the tooling schedule: a base bump can fail the build on purpose (build/patch-selkies.sh, or the move to the Rust Selkies; docs/research/selkies-rust.md), and must not block the other tooling updates.",
+      "description": "The Selkies base image gets its own weekly PR, on the tooling schedule: a base bump can fail the build or the e2e suite (a changed base contract; docs/research/base-image.md), and must not block the other tooling updates.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/linuxserver/baseimage-selkies"],
       "groupName": "Selkies base image",

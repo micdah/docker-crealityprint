@@ -57,8 +57,8 @@ Suggested rule, **unverified**: `ufw allow proto udp from <lan>/24 port 5353`. f
 
 Host networking, port notes:
 
-- Only `CUSTOM_PORT` and `CUSTOM_HTTPS_PORT` (nginx) listen on all interfaces; compose `ports:` no longer apply. Selkies' websocket (8082) and the app's HTTP server (13666) bind to loopback only [V].
-- Two host-mode containers of this image on one machine would clash on 8082 (set `CUSTOM_WS_PORT`) and on 13666 (the app then tries the next 19 ports) [I].
+- Selkies listens on `CUSTOM_PORT` and `CUSTOM_HTTPS_PORT` on all interfaces; compose `ports:` no longer apply. The app's HTTP server (13666) binds to loopback only [V].
+- Two host-mode containers of this image on one machine would clash on 3000/3001 (set `CUSTOM_PORT` and `CUSTOM_HTTPS_PORT`) and on 13666 (the app then tries the next 19 ports) [I].
 
 ## Control and status
 

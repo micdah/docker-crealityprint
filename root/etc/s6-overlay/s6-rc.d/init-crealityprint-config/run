@@ -26,8 +26,12 @@ readonly owned_state_dirs=(
   "${config_home}/.local"
   "${config_home}/.cache"
   "${config_home}/.Creality"
-  # X11 D-Bus autolaunch state (mode 0700). If abc can't read it, the app gets no session
-  # bus and the upload watcher can't hand files to it.
+  # Selkies' runtime dir: the server runs as abc and empties it at start. If abc can't, it
+  # loops on "cannot make a runtime directory" and never serves.
+  "${config_home}/.XDG"
+  # The HTTPS cert and key (0600), which the server reads as abc.
+  "${config_home}/ssl"
+  # X11 D-Bus autolaunch state (mode 0700) from older versions of this image.
   "${config_home}/.dbus"
 )
 
@@ -126,8 +130,9 @@ seed_first_run() {
 }
 
 # Why: the Selkies web client picks its UI Scaling from the browser's devicePixelRatio, so a
-# HiDPI browser starts at 200 %. Selkies applies that as labwc's output scale, which stretches
-# this Xwayland app as a bitmap: on top of GDK_SCALE the app would come out 4x and blurry.
+# HiDPI browser starts at 200 %. Selkies applies that as the compositor's output scale, which
+# stretches this Xwayland app as a bitmap: on top of GDK_SCALE the app would come out 4x and
+# blurry.
 # A server-side DPI of 96 gives every browser the full-resolution desktop at scale 1 instead
 # (docs/research/hidpi.md). Selkies then ignores the client's choice and hides the setting.
 pin_selkies_dpi() {

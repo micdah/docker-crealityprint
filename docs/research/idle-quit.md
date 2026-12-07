@@ -4,13 +4,13 @@ How the opt-in "close when idle" feature works: the Selkies hooks it uses, the d
 
 Tags: **[V]** verified (seen in source, or tested with this image or its research builds), **[I]** inferred.
 
-Verified against: this image with Creality Print 7.3, selkies 2.2.1, s6-overlay 3.2.1.0; Docker 29 on Arch Linux (kernel 7.3.5), Intel UHD 630 host.
+Verified against: this image with Creality Print 7.3.3, Selkies 2.3.0, s6-overlay 3.2.1.0; Docker 29 on Arch Linux (kernel 7.3.5), Intel UHD 630 host; plus `idle.spec.js`.
 
 ## Summary
 
 - With `IDLE_QUIT=true`, the image closes Creality Print (SIGTERM to the app and its WebKit helpers) once no browser has been connected for `IDLE_QUIT_AFTER` seconds (default 1800). It starts the app again when a browser connects, but only if the timer closed it.
 - It is built on Selkies' presence hooks. A daemon owns the timer and blocks on a FIFO, so it adds no polling.
-- Closed, the container drops from about 1.5 % to under 0.1 % of a core and from about 50 to 8 wakeups a second (with the image's Selkies patch), and frees about 1.2 GiB of memory [V]. Selkies, Xwayland, labwc and the session bus keep running.
+- Closed, the container drops from about 2 % to about 0.5 % of a core and from about 150 to 110 wakeups a second, and frees about 1.1 GiB of memory [V]. What remains is almost all Selkies' own idle timers ([base-image.md](base-image.md)). Selkies (with its window manager and Xwayland) and the session bus keep running.
 - There is no save prompt. The app's own project backup survives, and the next start offers to restore it [V]. Printer connections, including the K1 camera, start fresh.
 - Costs: a cold start on return, an empty plate unless you restore, a running slice or G-code send is cut off, and file-API uploads made while it is closed aren't auto-opened.
 - Off by default. When off, nothing is installed and the service only runs `sleep infinity`.
@@ -31,9 +31,9 @@ Details of the hooks are in [base-image.md](base-image.md). The design relies on
 - `SELKIES_RUN_AFTER_CONNECT` runs when the first client connects. `SELKIES_RUN_AFTER_DISCONNECT` runs when the last client leaves. Both are empty (off) by default.
 - Each hook runs as its own task, through `sh -c`. Two hooks can run at once, and the later event's hook can finish first.
 - Selkies kills a hook after 300 s.
-- A hook runs as `abc` with Selkies' environment, where `DISPLAY=:1`. The app runs on Xwayland `:0`.
+- A hook runs as `abc` in the Selkies server's process tree and environment.
 
-So a hook must be quick, must never block, and must not start the app: it would get the wrong display, live in Selkies' process tree and be killed after 300 s. The daemon starts the app instead.
+So a hook must be quick, must never block, and must not start the app: it would live in Selkies' process tree and be killed after 300 s. The daemon starts the app instead.
 
 What remains when the app is closed is Selkies; its own idle cost is in [base-image.md](base-image.md).
 
@@ -43,7 +43,7 @@ What remains when the app is closed is Selkies; its own idle cost is in [base-im
 |---|---|---|
 | `init-crealityprint-idle` | s6 oneshot, as root, after `init-config` and before the services | Clears the previous start's state; when on, creates the runtime folder and writes the two hooks into `/run/s6/container_environment/` |
 | `crealityprint-idle` | script in `/usr/local/bin` | `connect` and `disconnect` (the hooks), `is-quit` (for the upload watcher), `daemon` (timer, closing, starting) |
-| `svc-crealityprint-idle` | s6 longrun, after `svc-de` | Runs `crealityprint-idle daemon` as `abc`, or `sleep infinity` when there is no FIFO |
+| `svc-crealityprint-idle` | s6 longrun, after `svc-selkies` | Runs `crealityprint-idle daemon` as `abc`, or `sleep infinity` when there is no FIFO |
 | `/run/crealityprint-idle/clients` | state file | `present` or `absent`, plus the spawn order of the hook that wrote it |
 | `/run/crealityprint-idle/events` | FIFO | Wakes the daemon when the state changes |
 | `/run/crealityprint-idle/quit-for-idle` | marker | Exists from the moment the daemon starts closing the app until a browser brings it back |
@@ -92,8 +92,9 @@ The runtime folder is owned by `abc`, mode 0700. Every log line starts with `[cr
 ### Starting again
 
 - Before every wait (after each event or timeout, and when the daemon starts) the daemon checks: marker set and a browser connected? Then it removes the marker and starts the app, unless an app process already exists (started from the menu meanwhile).
-- It starts the app as `DISPLAY=:0 setsid --fork /usr/local/bin/crealityprint` from `$HOME`, with output to `/dev/null` and its FIFO descriptor closed (`3<&-`):
-  - `DISPLAY=:0` is where the app runs and where X11 autolaunch finds its session bus. `crealityprint-open` reaches the started app over D-Bus [V, e2e].
+- It starts the app as `DISPLAY=:0 setsid --fork /usr/local/bin/crealityprint` from `$HOME`, holding the window manager's autostart lock, with output to `/dev/null` and its FIFO descriptor closed (`3<&-`):
+  - The launcher takes on the session's environment (bus, displays, XDG variables) from `selkies-session-env.json`, so the app is started the way the session starts it. `crealityprint-open` reaches the started app over D-Bus [V, e2e].
+  - The autostart lock (`hold_autostart_lock`) makes the window manager count the app as running, so its "Relaunch" waits instead of starting a second instance ([base-image.md](base-image.md)) [V: the lock; the click untested].
   - `setsid --fork` puts the app in its own session, re-parented to pid 1. s6 never signals it with the service, and pid 1 reaps it.
   - Bash doesn't mark the FIFO descriptor close-on-exec, and the app must not hold the daemon's channel open.
 - The upload watcher starts the app the same detached way, with the uploaded file as an argument (see [files.md](files.md)).
@@ -105,16 +106,16 @@ The runtime folder is owned by `abc`, mode 0700. Every log line starts with `[cr
 
 The base can restart the app when it exits, which undoes every idle close. Init therefore keeps `IDLE_QUIT` off, and logs `<SETTING> is on; IDLE_QUIT stays off, …`, when one of these is `true` [V]:
 
-| Setting | Base | On app exit |
-|---|---|---|
-| `RESTART_APP` | Python Selkies (today) | `svc-watchdog` polls every second for the autostart shell and runs it again |
-| `HARDEN_OPENBOX` | both | turns `RESTART_APP` on unless the user set it |
-| `SELKIES_APP_RESTART` | Rust Selkies (see [selkies-rust.md](selkies-rust.md)) | the session restarts the app at once; `RESTART_APP` turns it on |
-| `EXIT_ON_APP_CLOSE` | Rust Selkies | the container stops |
+| Setting | Effect |
+|---|---|
+| `SELKIES_APP_RESTART` | the window manager runs the autostart again as soon as the app has exited |
+| `RESTART_APP` | turns `SELKIES_APP_RESTART` on |
+| `HARDEN_OPENBOX` | turns `RESTART_APP` on unless the user set it |
+| `EXIT_ON_APP_CLOSE` | `svc-app-exit` stops the container once the app has exited |
 
-- Init runs after the base's `init-selkies-config`, so it checks the value the base acts on, including a `RESTART_APP` that `HARDEN_OPENBOX` set. With `HARDEN_OPENBOX=true` the log adds: set `RESTART_APP=false` to use `IDLE_QUIT`.
+- Init runs after the base's `init-selkies-config`, so it checks the value the base acts on, including a `RESTART_APP` that `HARDEN_OPENBOX` set. It names `RESTART_APP` before the `SELKIES_APP_RESTART` the base derives from it, so the log names the setting the user set. With `HARDEN_OPENBOX=true` the log adds: set `RESTART_APP=false` to use `IDLE_QUIT`.
 - A `|locked` suffix is ignored when reading the settings; the base doesn't strip it, so `RESTART_APP=true|locked` is a harmless false alarm.
-- Without the guard, the watchdog started the app again 0.3 s after an idle close. The daemon had already seen the app gone and waited for a browser with the quit marker set, so the new app ran with nobody connected for good, and the watcher skipped every file-API upload [V].
+- On the previous base, without the guard, its watchdog started the app again 0.3 s after an idle close. The daemon had already seen the app gone and waited for a browser with the quit marker set, so the new app ran with nobody connected for good, and the watcher skipped every file-API upload [V].
 
 ## What is closed
 
@@ -122,10 +123,10 @@ The base can restart the app when it exits, which undoes every idle close. Init 
 |---|---|---|
 | `CrealityPrint` | yes | Most of the idle CPU and memory |
 | its descendants (`WebKitWebProcess`, the WebKit network process) | yes | The rest of it. They also exit on their own when the app does [V] |
-| the labwc autostart shell | ends by itself | It only waits for the app |
+| the autostart shell | ends by itself | It only waits for the app |
 | `selkies` | no | Accepts the next connection and runs the connect hook |
-| `Xwayland`, `labwc` | no | Selkies streams the desktop they draw |
-| session bus (`dbus-launch`) | no | Cheap, and the new instance registers on it again |
+| `Xwayland` | no | The window manager runs it; Selkies streams the desktop |
+| the session's buses, PulseAudio, cupsd | no | Cheap, and the new instance registers on the same bus again |
 
 ## The upload watcher
 
@@ -164,17 +165,16 @@ Every return is a fresh start, so printer connections are set up from scratch (s
 
 ## Measurements
 
-A container from this image with its Selkies patch, no client connected, `CP_PRINTER=Creality K1C`, after the main window was up and a few minutes of settling; then the app tree closed with SIGTERM and a 30 s pause. CPU is the container cgroup's usage read from the host over 60 s windows; wakeups are voluntary plus nonvoluntary context switches per thread over about 75 s [V]:
+A container from this image (Selkies 2.3.0) with the UHD 630 passed in, no client connected, `CP_PRINTER=Creality K1C`, three minutes after the main window was up; then the app tree closed with SIGTERM and a 30 s pause. CPU is the container cgroup's usage read from the host over 60 s windows; wakeups are voluntary plus nonvoluntary context switches per thread over 75 s; two runs side by side [V]:
 
 | No client connected | App running | App closed |
 |---|---|---|
-| Container CPU (% of one core) | 1.5–1.6 % | 0.05–0.09 % (two runs) |
-| Wakeups (context switches)/s | 50 | 8 |
-| Memory (`memory.current`) | 1393 MiB | 157 MiB |
+| Container CPU (% of one core) | 2.05–2.06 % | 0.46–0.49 % |
+| Wakeups (context switches)/s | 148–149 | 108–109 |
+| Memory (`memory.current`) | 1278–1331 MiB | 171 MiB |
 
-- Memory comes from an earlier run of the same states (second start of a `/config`, 60 s samples), before the patch, which doesn't change memory [V].
-- Without the patch, the same two states used 2.1–2.3 % and 0.48 % of a core (see [base-image.md](base-image.md)).
-- Per process with the app running (30 s sample, before the patch, % of one core) [V]: `CrealityPrint` 1.23, `WebKitWebProcess` (all) 0.63, `Xwayland` 0.07. The app and its helpers make up most of what closing saves.
+- Per process with the app running, wakeups/s [V]: Selkies 104–105, `CrealityPrint` 27, `Xwayland` 10, `WebKitWebProcess` (all) 5–6. Closing saves the app's share; Selkies' ~105 remain (see [base-image.md](base-image.md)).
+- On the previous base, where the image patched Selkies' idle loops, closing went from 1.5 % to 0.05–0.09 % of a core and from 50 to 8 wakeups/s.
 - The absolute saving is small. The bigger cost of a running app is that it keeps waking the CPU, which keeps it out of its deep C-states [I].
 
 ## Why opt-in

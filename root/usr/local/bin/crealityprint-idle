@@ -149,8 +149,9 @@ quit_app() {
   log "closed Creality Print and $((${#tree_pids[@]} - 1)) helper processes; it starts again when a browser connects"
 }
 
-# Start the app detached, the same way the upload watcher does: on Xwayland :0 (the container
-# env says :1), from $HOME, through setsid --fork so s6 never signals it and pid 1 reaps it.
+# Start the app detached: on Xwayland :0 (the launcher then takes on the rest of the session's
+# environment and the window manager's autostart lock), from $HOME, through setsid --fork so s6
+# never signals it and pid 1 reaps it.
 # 3<&- keeps the daemon's FIFO descriptor (bash doesn't close it on exec) out of the app.
 start_app() {
   local reason="$1"

@@ -3,7 +3,7 @@
 How models get from the user's device into Creality Print, and how G-code and projects get back out: Selkies' upload and download, the app's own file dialogs, auto-open of uploads, drag-and-drop, the clipboard, and how to lock the file API down.
 
 Tags: **[V]** verified (seen in source, or tested with this image or its research builds), **[I]** inferred.
-Verified against: Selkies 2.2.1 on `baseimage-selkies:debiantrixie`, Creality Print 7.3.1, headless Chrome; plus the e2e tests that run on every build.
+Verified against: Selkies 2.3.0 on `baseimage-selkies:debiantrixie` for the upload and download routes, paths, symlinks, size and the lock-down settings (curl probes and the e2e tests that run on every build), Creality Print 7.3.3. The upload protocol's details, the dialogs, drag-and-drop and the clipboard's image and focus behaviour were read or tested on Selkies 2.2.1 with Creality Print 7.3.1, headless Chrome.
 
 - The app's "Open file" dialog sees only the container. Files move through Selkies' web file API instead: sidebar **Files → Upload Files** (or a drop onto the page) and **Files → Download Files**. Both use one folder, `/config/Desktop` by default [V].
 - On first run the image points the app's Import and G-code export dialogs at that folder. Save Project (3MF) still opens in the app's log folder [V].
@@ -27,7 +27,7 @@ Entry points [V, source; the sidebar button also by e2e]:
 - The **Upload** button inside the **Download Files** dialog uploads into the subfolder being browsed.
 - A drop onto the stream (see Drag-and-drop below).
 
-How an upload travels (Selkies web core `lib/file-upload.js`, server `stream_server.py`) [V]:
+How an upload travels (Selkies web core `lib/file-upload.js`, and the server; read on 2.2.1, the staging rename confirmed on 2.3.0 by `watcher.spec.js`) [V]:
 
 - `POST <subfolder>/api/upload` with an `application/octet-stream` body. The destination, relative to the folder, is URL-encoded in the `X-Upload-Path` header. Missing subfolders are created.
 - Files over 64 MiB go up in 64 MiB slices (`X-Upload-Id`, `X-Upload-Offset`, `X-Upload-Total`, and `X-Upload-Final: 1` on the last), so no single request exceeds a proxy's body limit. A 150 MiB file went up as 3 POSTs in about 2.3 s over localhost, sha256 intact.
@@ -35,14 +35,14 @@ How an upload travels (Selkies web core `lib/file-upload.js`, server `stream_ser
 - One upload runs at a time. A toast reports "Successfully uploaded <name>" or "Failed to upload <name>: …".
 - Files are owned by `abc` (PUID/PGID), mode 644.
 - There is no delete or rename endpoint. Uploads pile up in the folder until removed on the host side of the volume.
-- lsio's nginx proxies `/api` with `client_max_body_size 0` and request buffering off: no size limit, and Selkies has no quota.
+- Selkies serves `/api` itself, with no body size limit (a 150 MiB single request went through) and no quota [V].
 
 ## Downloads
 
 - Sidebar → **Files** → **Download Files** opens a small file manager for the folder: subfolders (never above the root), *New Folder*, *Upload*, a show-hidden toggle, and a **Download** button on each row. Clicking a name does nothing [V].
 - A file comes from `GET /api/files/<path>` as an attachment. Range requests work (206), so downloads can resume [V].
 - A folder comes as a zip from `GET /api/file-manager/zip?path=<path>`. The root itself can't be zipped (404) [V].
-- `GET /api/files/<dir>/` returns an HTML listing [V, source]. The old nginx `/files/` page that older guides describe (e.g. baseimage-selkies#131) no longer exists.
+- `GET /api/files/<dir>/` returns an HTML listing [V, source]. The nginx `/files/` page that older guides describe (e.g. baseimage-selkies#131) no longer exists.
 - The server can't push a download to the browser. The only server-initiated path is the CUPS printer "Selkies", which delivers PDFs, so it's no use for G-code [V, source].
 - Uploads and downloads share an adaptive pacer, so a big transfer doesn't starve the video. `SELKIES_FILE_TRANSFER_LIMIT_MBPS` adds a fixed cap [V, source].
 - The panel is meant for single files, not as a full file explorer (lsio, baseimage-selkies#192).
@@ -50,7 +50,7 @@ How an upload travels (Selkies web core `lib/file-upload.js`, server `stream_ser
 
 ## The app's own file dialogs
 
-- They list the container's file system, as `abc`. Selkies 2.2.1 has no remote file chooser and no xdg-desktop-portal bridge (open request selkies#516; see also selkies#594) [V, source]. wxGTK uses a plain `GtkFileChooserDialog`, so a portal wouldn't be used unless forced [I].
+- They list the container's file system, as `abc`. Selkies has no remote file chooser and no xdg-desktop-portal file-chooser bridge (open request selkies#516; see also selkies#594) [V, 2.2.1 source; the 2.3.0 release notes name only a Settings portal]. wxGTK uses a plain `GtkFileChooserDialog`, so a portal wouldn't be used unless forced [I].
 - The GTK3 chooser's sidebar shows *Recent, Home, Desktop, log, Other Locations*. "Desktop" is there without a bookmarks file [V].
 - Without a remembered folder, the dialogs start in the app's working directory, its log folder (`/config/.config/Creality/Creality Print/<version>/log`) [V].
 - On a fresh volume the image seeds `recent.last_opened_folder` and `app.last_export_path` with the upload folder (how and when: [persistence.md](persistence.md)). With that:
@@ -71,7 +71,7 @@ Opt-in with `AUTO_OPEN_UPLOADS=true` (case-insensitive). Otherwise the s6 servic
 
 ### How the watcher works [V, code]
 
-- The service runs `crealityprint-upload-watcher` as `abc`, after the desktop (`svc-de`) is up.
+- The service runs `crealityprint-upload-watcher` as `abc`, after the session (`svc-selkies`) is up.
 - `inotifywait` watches the top level of the upload folder for renames. A `moved_to` that directly follows a `moved_from` of `.selkies-upload-*` is a finished web upload.
 - Files the app saves into the folder don't arrive that way, so they never trigger, even a 3MF with `3mf` in the pattern [V].
 - Only names matching `AUTO_OPEN_PATTERN` (a regex, case-insensitive) are opened. The default, `\.(stl|obj|step|stp|amf|ply|oltp)$`, is meshes only: a 3MF would replace the project (the app asks first).
@@ -82,7 +82,7 @@ For each finished upload:
 1. If `crealityprint-idle is-quit` says the idle timer closed the app, log it and leave the file in the folder. The app stays closed (see With IDLE_QUIT below).
 2. Hand the file to the app with `crealityprint-open`. Success logs `added <path> to the running app`. The model starts loading about 2 s after the upload finishes: the hand-over takes under 20 ms, the rest is inside the app [V, three uploads].
 3. If that fails while a `CrealityPrint` process runs (still starting, not yet on the bus), retry once a second for about 10 s. If it still fails, log that the app isn't reachable and leave the file for a manual import.
-4. If no app runs, start the launcher `/usr/local/bin/crealityprint <file>` on `DISPLAY=:0`, detached the same way the idle daemon starts the app (`setsid --fork` from `$HOME`, so s6 never signals it). The file opens as the startup project, and later uploads go over D-Bus to that process [V].
+4. If no app runs, start the launcher `/usr/local/bin/crealityprint <file>`, detached the same way the idle daemon starts the app (`setsid --fork` from `$HOME`, so s6 never signals it). The launcher takes on the session's environment and the window manager's autostart lock ([base-image.md](base-image.md)). The file opens as the startup project, and later uploads go over D-Bus to that process [V].
 
 It never starts a second app next to a running one, and never edits `Creality.conf`.
 
@@ -94,8 +94,8 @@ It never starts a second app next to a running one, and never edits `Creality.co
 - The helper finds the name with `org.freedesktop.DBus.ListNames`. It calls `AnotherInstance` on `/io/github/crealityofficial/CrealityPrint/InstanceCheck/Object<hash>` with one string: `/opt/crealityprint/bin/CrealityPrint;<file>;<file>…`. The app skips the first entry.
 - Arguments are joined with `;`, not spaces. Each is quoted like the app's `escape_strings_cstyle()`: wrapped in `"` when it holds `;`, whitespace, `"` or `\`, with `\` and `"` escaped inside. A space-joined string is accepted on the bus but ignored, because it all counts as the first entry [V]. A file name with a space loads correctly [V, e2e].
 - A successful `dbus-send` doesn't prove the file loaded: the app silently drops arguments that aren't existing paths. The e2e test therefore checks the app log for `load_files start filename …` [V].
-- The session bus is the one X11 autolaunch starts on `:0`. The helpers force `DISPLAY=:0`, because the container env says `:1`, with which `dbus-send` can't connect [V]. So auto-open relies on Wayland mode, the image default ([decisions.md](decisions.md)); X11 mode would need a different display and bus [I].
-- `abc` must be able to read `/config/.dbus`; the image re-owns it at start ([persistence.md](persistence.md)).
+- The session bus is the one `selkies session` runs at `/config/.XDG/bus`. The helper takes on the session's environment from `selkies-session-env.json`, so it reaches that bus also from a plain `docker exec`, where the image env says `DISPLAY=:1` and a second bus would be X11-autolaunched [V]. Auto-open is tested in Wayland mode, the image default ([decisions.md](decisions.md)) [V, e2e].
+- `abc` must own `/config/.XDG`; the image re-owns it at start ([persistence.md](persistence.md)).
 - The 7.3.1 command line rejects `--single-instance` ("Invalid option") [V].
 
 ### What the user sees [V, hands-on unless marked]
@@ -132,7 +132,7 @@ Text works both ways over HTTPS in Chrome, and CI tests it [V, e2e].
 
 - Browser → session: when the client sees the paste keystroke (Ctrl+V on the stream), or when the page regains focus [V; focus from source].
 - Session → browser: when the client sends Ctrl+C on the stream, or when Selkies' clipboard monitor sees a change. So the app's normal Ctrl+C works [V]. Copying through a context menu only relies on the monitor [I].
-- The route is Selkies → labwc data-control on `wayland-0` → the Xwayland selection → the app on `:0`. No extra packages are needed [V].
+- The route is Selkies' compositor on `wayland-0` → the Xwayland selection → the app on `:0`. No extra packages are needed [V, e2e].
 - Images: browser → session works (`image/png`; Chrome re-encodes it) [V]. Session → browser did not arrive, although the compositor had the image [V]. That doesn't matter, because Creality Print doesn't copy images [I].
 - Files never travel over the clipboard. The sidebar's clipboard panel rejects anything but images [V, source].
 - The browser must allow clipboard access; Chrome asks once per origin for read. Firefox limits async clipboard reads and is untested [I].
@@ -155,7 +155,7 @@ Text works both ways over HTTPS in Chrome, and CI tests it [V, e2e].
 
 ## Security
 
-**No auth by default.** Without `PASSWORD`, anyone who reaches port 3000 or 3001 can list, download and upload in the folder, and control the desktop. `PASSWORD` (user `abc`, or `CUSTOM_USER`) puts nginx basic auth on the whole server, `/api/*` included [V, e2e]. lsio calls basic auth adequate for a trusted home LAN only; anything reachable from the internet belongs behind a proxy with real auth.
+**No auth by default.** Without `PASSWORD`, anyone who reaches port 3000 or 3001 can list, download and upload in the folder, and control the desktop. `PASSWORD` (user `abc`, or `CUSTOM_USER`) puts Selkies' basic auth on the whole server, `/api/*` included; only `/api/health` stays open [V, e2e]. lsio calls basic auth adequate for a trusted home LAN only; anything reachable from the internet belongs behind a proxy with real auth.
 
 **Turning transfers off** [V; the first two rows and `PASSWORD` also by e2e]:
 
@@ -168,7 +168,7 @@ Text works both ways over HTTPS in Chrome, and CI tests it [V, e2e].
 | `SELKIES_UI_SIDEBAR_SHOW_FILES=false` | 200 | 200 | hidden |
 | `PASSWORD` set, no credentials | 401 | 401 | (page 401) |
 
-- `HARDEN_DESKTOP=true` writes an **empty** `SELKIES_FILE_TRANSFERS`. s6 treats an empty env file as unset, so Selkies falls back to `upload,download` [V, base build ls153]. Selkies itself would treat an empty value as off (selkies#239), but it never receives one. Set `SELKIES_FILE_TRANSFERS=none` explicitly.
+- `HARDEN_DESKTOP=true` writes an **empty** `SELKIES_FILE_TRANSFERS`. s6 treats an empty env file as unset, so Selkies falls back to `upload,download` [V, base build ls153; again on Selkies 2.3.0]. Selkies itself would treat an empty value as off (selkies#239), but it never receives one. Set `SELKIES_FILE_TRANSFERS=none` explicitly.
 - View-only and shared viewers are always refused [V, source]. Hiding the Files section is not a security control.
 
 **Scope.** The API reaches the whole folder tree, hidden files included. **Never set the folder to `/config`**: that would expose the app config, cloud tokens and `ssl/cert.key`.
@@ -177,13 +177,13 @@ Text works both ways over HTTPS in Chrome, and CI tests it [V, e2e].
 
 - `..` and NUL are rejected (400). A leading `/` in `X-Upload-Path` is stripped, so `/etc/x` lands in `<folder>/etc/x`.
 - The resolved path must stay under the root. The folder walk is checked step by step through `/proc/self/fd`, the staging file opens with `O_NOFOLLOW`, and zips don't follow symlinks.
-- nginx normalises `../` and `%2e%2e` in URLs before proxying (404).
+- `../` and `%2e%2e` in a download URL are refused (403).
 - Symlinks out of the root are refused: download 403 "Directory Traversal detected", browse 400, upload 400 "path escape rejected". The listing still shows the link. Bind mounts under the root pass.
 
 **Size and proxies.**
 
 - There is no upload size limit and no quota, so a logged-in user can fill the disk [V].
-- A reverse proxy in front must accept request bodies of at least 64 MiB on `/api` (or no limit), with request buffering off and long timeouts, as lsio's own nginx does. A smaller limit breaks uploads larger than it, and nginx's 1 MiB default breaks nearly all of them [I: expected 413, not tested].
+- A reverse proxy in front must accept request bodies of at least 64 MiB on `/api` (or no limit), with request buffering off and long timeouts. A smaller limit breaks uploads larger than it, and nginx's 1 MiB default breaks nearly all of them [I: expected 413, not tested].
 
 **Cross-site requests.**
 

@@ -88,6 +88,11 @@ test.describe('close when idle', () => {
     expect(await app.appProcessCount()).toBe(1);
     expect(app.appLogIncludes('load_files start filename /config/Desktop/e2e idle.stl')).toBe(false);
     await snap(page, testInfo, 'After connecting: the app has started again, without the upload made while it was closed');
+    // It holds the window manager's autostart lock, so the menu's "Relaunch" can't start a second one.
+    const autostartLock = await app.exec(
+      'if flock --nonblock /config/.XDG/selkies-autostart.lock true; then echo free; else echo held; fi',
+    );
+    expect(autostartLock.trim()).toBe('held');
     await app.exec('crealityprint-open "/config/Desktop/e2e idle.stl"');
     await app.waitForAppLog('load_files start filename /config/Desktop/e2e idle.stl');
 

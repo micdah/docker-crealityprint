@@ -58,7 +58,6 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:"${SHELLCHECK_VERSION}" \
             build/fetch-crealityprint.sh \
-            build/patch-selkies.sh \
             .claude/skills/crealityprint-update/gather.sh \
             .claude/skills/base-image-update/gather.sh \
             tests/smoke.sh \
@@ -70,11 +69,11 @@ jobs:
             root/usr/local/bin/crealityprint-open \
             root/usr/local/bin/crealityprint-seed-config \
             root/usr/local/bin/crealityprint-upload-watcher \
+            root/usr/local/lib/crealityprint/session.sh \
             root/etc/s6-overlay/s6-rc.d/init-crealityprint-config/run \
             root/etc/s6-overlay/s6-rc.d/init-crealityprint-idle/run \
             root/etc/s6-overlay/s6-rc.d/svc-crealityprint-idle/run \
-            root/etc/s6-overlay/s6-rc.d/svc-crealityprint-upload-watcher/run \
-            root/etc/s6-overlay/s6-rc.d/svc-dbus/run
+            root/etc/s6-overlay/s6-rc.d/svc-crealityprint-upload-watcher/run
 
       - name: hadolint (Dockerfiles)
         run: |

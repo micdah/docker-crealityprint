@@ -145,9 +145,9 @@ class AppContainer {
     return docker(args);
   }
 
-  // Init done *and* Selkies serving: right after init, nginx answers /api/* with 404 until
-  // the Selkies server (127.0.0.1:8082 inside the container) is up. docker logs keeps every
-  // start's output, so the init lines are counted (one per start), not just found.
+  // Init done *and* Selkies serving: the server starts after init, and /api/health answers
+  // without credentials once it listens. docker logs keeps every start's output, so the init
+  // lines are counted (one per start), not just found.
   async waitForInit() {
     await poll('container init', async () => {
       const initRuns = (await this.logs()).split('[ls.io-init] done.').length - 1;
@@ -156,10 +156,10 @@ class AppContainer {
     await poll('the Selkies server', async () => {
       const status = await docker(
         ['exec', this.name, 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}',
-          'http://127.0.0.1:8082/api/file-manager/browse?path='],
+          'http://127.0.0.1:3000/api/health'],
         { allowFailure: true },
       );
-      return status.trim() !== '' && status.trim() !== '000';
+      return status.trim() === '200';
     }, { intervalMs: 500 });
   }
 

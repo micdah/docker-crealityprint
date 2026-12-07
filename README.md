@@ -119,15 +119,15 @@ Why Selkies' scaling blurs this app, why the image fixes Selkies' DPI, and what 
 
 ## Close when idle (optional)
 
-If the server runs all the time but you only open the app now and then, you can let the container close the app while nobody is connected. Even with no browser tab open, the running app keeps using CPU (the container sits at about 1.5 % of one core), keeps waking the CPU so it can't stay in its deepest power-saving states, and holds over 1 GiB of memory.
+If the server runs all the time but you only open the app now and then, you can let the container close the app while nobody is connected. Even with no browser tab open, the running app keeps using CPU (the container sits at about 2 % of one core), keeps waking the CPU so it can't stay in its deepest power-saving states, and holds over 1 GiB of memory.
 
 Turn it on with `IDLE_QUIT=true`. Once no browser tab has been connected for `IDLE_QUIT_AFTER` seconds (default `1800`, 30 minutes), Creality Print is closed:
 - **Closed:** Creality Print and its child processes (the WebKit helpers). There is no "save changes?" prompt.
-- **Still running:** Selkies and the desktop (Xwayland, labwc), so the next browser tab can connect.
+- **Still running:** Selkies and its desktop (window manager, Xwayland, session bus), so the next browser tab can connect.
 - **Coming back:** when a browser tab connects, the app starts again by itself. It takes a few seconds and opens with an empty plate.
 - **Unsaved work:** the app keeps its own backup of an unsaved project. On the next start it asks "Previously unsaved items have been detected. Do you want to restore them?"; choose **Yes** to get your plate back, then click once into the 3D view (until then the app keeps redrawing and uses a lot of CPU). The backup is only reliable while the container keeps running, so save your project to keep it for sure.
 - The timer also starts when the container starts, because nobody is connected then.
-- Only an app closed by the timer comes back by itself. If you close the app yourself, start it again from the desktop's right-click menu.
+- Only an app closed by the timer comes back by itself. If you close the app yourself, start it again from the desktop's right-click menu ("Relaunch").
 - "Connected" means a Selkies session is open: a browser tab you forgot in the background keeps the app running.
 
 When the app is closed:
@@ -137,11 +137,13 @@ When the app is closed:
 
 | No browser connected | App running | App closed |
 |---|---|---|
-| Whole container, CPU | ~1.5 % of a core | under 0.1 % of a core |
-| Context switches (≈ CPU wakeups) | ~50/s | ~8/s |
-| Memory | ~1.4 GiB | ~160 MiB |
+| Whole container, CPU | ~2 % of a core | ~0.5 % of a core |
+| Context switches (≈ CPU wakeups) | ~150/s | ~110/s |
+| Memory | ~1.3 GiB | ~170 MiB |
 
-The log shows each step on lines starting with `[crealityprint-idle]`. If you already use `SELKIES_RUN_AFTER_CONNECT` or `SELKIES_RUN_AFTER_DISCONNECT`, the feature stays off and logs a warning, because it needs those two hooks. It also stays off, with a warning, next to the base image's app restarter: `RESTART_APP=true`, which `HARDEN_OPENBOX=true` turns on too. The restarter would start the app again right after every idle close, and it would then keep running with nobody connected. With `HARDEN_OPENBOX=true`, set `RESTART_APP=false` to use `IDLE_QUIT`. Details are in [docs/research/idle-quit.md](docs/research/idle-quit.md).
+What remains with the app closed is almost all Selkies itself, which wakes about 100 times a second whatever the image does ([docs/research/base-image.md](docs/research/base-image.md)).
+
+The log shows each step on lines starting with `[crealityprint-idle]`. If you already use `SELKIES_RUN_AFTER_CONNECT` or `SELKIES_RUN_AFTER_DISCONNECT`, the feature stays off and logs a warning, because it needs those two hooks. It also stays off, with a warning, next to the base image's app restarters: `RESTART_APP=true` (which `HARDEN_OPENBOX=true` turns on too) and `EXIT_ON_APP_CLOSE=true`. The restarter would start the app again right after every idle close, and it would then keep running with nobody connected. With `HARDEN_OPENBOX=true`, set `RESTART_APP=false` to use `IDLE_QUIT`. Details are in [docs/research/idle-quit.md](docs/research/idle-quit.md).
 
 ## Environment variables
 
@@ -171,7 +173,7 @@ The rest of the Selkies/linuxserver options (`CUSTOM_PORT`, `CUSTOM_HTTPS_PORT`,
 - `:latest` is the newest Creality Print release merged into `master`. Every plain `vX.Y.Z` release on GitHub arrives as its own reviewed Renovate PR, **including releases GitHub flags as prerelease**, because creality.com offers those as the current download.
 - Every build is also tagged `:<version>` (e.g. `:7.3.2`) and `:<version>-r<build>`. Pin one of those to control upgrades. Rolling back within the same settings folder (e.g. 7.3.x) keeps your settings.
 - Selkies base-image updates also arrive as reviewed Renovate PRs, in a weekly PR of their own. `latest` is rebuilt weekly without the build cache, so the Debian packages the image adds (e.g. WebKit) pick up security fixes.
-- The image patches one Selkies file so it doesn't wake about 60 times a second while nobody types (`build/patches/`, [docs/research/base-image.md](docs/research/base-image.md)). If a base-image update changes the patched code, the build fails at the patch step and nothing is published until the patch is updated.
+- The base image ships Selkies 2.3.0, which wakes the CPU about 100 times a second even with nobody connected; no setting turns that off ([docs/research/base-image.md](docs/research/base-image.md)). `IDLE_QUIT` still closes the app, which saves most of the idle CPU and memory.
 
 ## Development
 
@@ -212,4 +214,4 @@ To review a base-image update PR, run the skill `base-image-update` (`.claude/sk
 
 ## License
 
-The image's own files are provided as-is. Creality Print is © Creality and licensed under [AGPL-3.0](https://github.com/CrealityOfficial/CrealityPrint/blob/master/LICENSE.txt). The image ships the unmodified official AppImage, and the exact upstream release is recorded in the image label `crealityprint.upstream`. Selkies is © the Selkies Project and licensed under MPL-2.0; the image patches one of its files, with the patch in [`build/patches/`](build/patches/).
+The image's own files are provided as-is. Creality Print is © Creality and licensed under [AGPL-3.0](https://github.com/CrealityOfficial/CrealityPrint/blob/master/LICENSE.txt). The image ships the unmodified official AppImage, and the exact upstream release is recorded in the image label `crealityprint.upstream`. Selkies is © the Selkies Project and licensed under MPL-2.0; the image uses the base image's build unchanged.
