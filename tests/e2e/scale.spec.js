@@ -28,8 +28,8 @@ test.describe('HiDPI UI scale', () => {
     const environment = await app.appEnvironment();
     expect(environment.GDK_SCALE).toBe('2');
 
-    // The picture: at UI Scaling 200 % Xwayland would stay at 1600x900 and labwc would stretch
-    // the 2x app another 2x. Pinned at 96, Xwayland gets the full 3200x1800 device pixels.
+    // The picture: at UI Scaling 200 % Xwayland would stay at 1600x900 and the compositor would
+    // stretch the 2x app another 2x. Pinned at 96, Xwayland gets the full 3200x1800 device pixels.
     await openSession(page, app.httpsUrl);
     await poll('Xwayland at 3200x1800', async () => (await app.xDisplaySize()) === '3200x1800', {
       timeoutMs: 30000,

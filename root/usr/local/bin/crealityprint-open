@@ -10,9 +10,12 @@
 
 set -uo pipefail
 
-# The app's Xwayland display, where X11 autolaunch finds its session bus; the container env
-# says :1 (docs/research/base-image.md).
+# The session's bus and displays. DISPLAY=:0 (the app's Xwayland) covers a session that hasn't
+# written its environment yet; the image env says :1 (docs/research/base-image.md).
 export DISPLAY=:0
+# shellcheck source=root/usr/local/lib/crealityprint/session.sh
+source /usr/local/lib/crealityprint/session.sh
+import_selkies_session_env
 
 readonly bus_name_prefix="io.github.crealityofficial.CrealityPrint.InstanceCheck.Object"
 readonly app_binary="/opt/crealityprint/bin/CrealityPrint"

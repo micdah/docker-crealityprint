@@ -3,22 +3,21 @@
 Why Selkies' own UI Scaling makes Creality Print blurry on a HiDPI screen, how the opt-in `CP_UI_SCALE` draws it sharp instead, and what that costs. Users' view: the "Sharp UI on HiDPI screens" section of [../../README.md](../../README.md). Research index: [README.md](README.md).
 
 Tags: **[V]** verified (seen in source, or tested with this image or its research builds), **[I]** inferred.
-Verified against: Creality Print 7.3.2, selkies 2.2.1, labwc 0.9.7, base image `debiantrixie`; Playwright Chromium at devicePixelRatio 1, 1.5 and 2; Intel UHD 630 host; plus `scale.spec.js`, which runs on every build.
+Verified against: Creality Print 7.3.2 and Selkies 2.2.1 (labwc 0.9.7) for the hands-on sharpness and input checks; Selkies 2.3.0 with Creality Print 7.3.3 through `scale.spec.js`, which runs on every build (the DPI pin, Xwayland at full resolution, `GDK_SCALE` in the app); base image `debiantrixie`; Playwright Chromium at devicePixelRatio 1, 1.5 and 2; Intel UHD 630 host.
 
-- **Selkies' UI Scaling blurs this app.** In Wayland mode Selkies applies it as labwc's output scale, and labwc stretches an Xwayland window as a bitmap [V].
+- **Selkies' UI Scaling blurs this app.** In Wayland mode Selkies applies it as the compositor's output scale, and the compositor stretches an Xwayland window as a bitmap [V].
 - **A fresh HiDPI browser starts at UI Scaling 200 %.** The web client derives its DPI from `devicePixelRatio` [V]. So without `CP_UI_SCALE`, on a 200 % screen, the app is a 1x picture stretched 2x (soft).
 - **`CP_UI_SCALE=2` (whole numbers 1–4) makes GTK draw the app at 2x** (`GDK_SCALE`), and the image pins Selkies' DPI at 96 (UI Scaling 100 %) unless the user set `SELKIES_SCALING_DPI`. The desktop then has the browser's full device resolution, and GTK widgets, icons, WebKit pages and the 3D view are sharp, with correct mouse picking [V].
 - **Costs:** the app needs about 1600×900 CSS px of browser window, every browser gets the same scale, and without a GPU the 3D view costs more CPU (full-resolution rendering). Off by default.
 
 ## Why Selkies' UI Scaling is blurry
 
-- The browser's DPI reaches Selkies' `handle_scaling()`. In X11 mode it sets `Xft.dpi` and xsettingsd; in Wayland mode it calls `realize_wayland_dpi()`, which sets the nested compositor's (labwc's) **output scale to DPI/96** and leaves the capture at scale 1 [V, source]. Its docstring: "XWayland applications need nothing merged: they run in the compositor's logical space and are scaled with it."
-- The app runs with `GDK_BACKEND=x11` (why: [decisions.md](decisions.md)), so it is an X11 client on labwc's Xwayland `:0`. labwc renders X11 clients at scale 1 and upscales their buffer to the output scale; 0.9.7 has no option to turn that off [V].
-- **The web client's default DPI** is `round(devicePixelRatio × 4) × 24`, snapped to the nearest step: DPR 2 gives 192 (200 %), DPR 1.5 gives 144 [V, `selkies-core.js`]. A fresh DPR-2 client at 1600×900 gets a 3200×1800 stream, labwc output scale 2, and Xwayland at **1600×900** (`xdpyinfo`) [V].
+- The browser's DPI sets the compositor's **output scale to DPI/96** in Wayland mode, and the capture stays at scale 1. The compositor renders Xwayland clients at scale 1 and upscales their buffer to the output scale; nothing turns that off [V: source of the Rust trial on the base's `dev` tag; the Xwayland size by `scale.spec.js` on 2.3.0].
+- The app runs with `GDK_BACKEND=x11` (why: [decisions.md](decisions.md)), so it is an X11 client on Xwayland `:0`, and gets stretched [V].
+- **The web client's default DPI** is `round(devicePixelRatio × 4) × 24`, snapped to the nearest step: DPR 2 gives 192 (200 %), DPR 1.5 gives 144 [V, `selkies-core.js`]. A fresh DPR-2 client at 1600×900 gets a 3200×1800 stream, output scale 2, and Xwayland at **1600×900** (`xdpyinfo`) [V].
 - A user's pick of 100 % in the sidebar is kept only in that browser's `localStorage`, per origin. The server doesn't remember it and no URL parameter sets it, so every new browser, profile or device starts at 200 % again [V].
 - **At UI Scaling 100 %** the desktop matches the browser window's CSS size × devicePixelRatio (3200×1800 for 1600×900 at DPR 2) [V]. All that is missing is an app that draws itself larger, which is what `GDK_SCALE` does.
 - **"HiDPI (Pixel Perfect)" must stay on** (sidebar, Screen Settings; the default). With it off the desktop is the CSS size and the browser stretches it [V].
-- Rust Selkies (base `dev`) has the same model: pixelflux pins Xwayland clients to scale 1 and applies the DPI as output scale, and `SELKIES_SCALING_DPI=96` works there too [V, hands-on port]. `scale.spec.js` hasn't been run on it yet.
 
 ## What the image does
 
@@ -26,7 +25,7 @@ Verified against: Creality Print 7.3.2, selkies 2.2.1, labwc 0.9.7, base image `
 - **Init** (`init-crealityprint-config`, `configure_ui_scale` and `pin_selkies_dpi`) repeats the launcher's check, because the launcher's output never reaches `docker logs` (see [base-image.md](base-image.md)). For 2–4, unless `SELKIES_SCALING_DPI` is already set, it writes `96` to `/run/s6/container_environment/SELKIES_SCALING_DPI` [V, code and e2e].
   - The init finishes before `init-config-end`, so before `svc-selkies` starts. That service is `with-contenv`, so Selkies gets the value [V].
   - s6 rebuilds `container_environment` from the container's environment on every start, also after `docker restart`. The 96 of one start therefore never reaches the next, where it would look like the user's value [V, e2e].
-- **What Selkies does with it:** it treats an operator-set `scaling_dpi` as locked (`OPERATOR_LOCKED_WHEN_OVERRIDDEN` in `settings.py`), keeps output scale 1, and hides the UI Scaling select in the sidebar [V, source and e2e]. It also logs `Client value for 'scaling_dpi' ('192') is not in the allowed list ['96']. Using server default '96'.`, which is harmless [V].
+- **What Selkies does with it:** it treats an operator-set `scaling_dpi` as locked, keeps output scale 1, and hides the UI Scaling select in the sidebar [V: 2.2.1 source (`OPERATOR_LOCKED_WHEN_OVERRIDDEN`); the effect by `scale.spec.js` on 2.3.0]. 2.2.1 also logged `Client value for 'scaling_dpi' ('192') is not in the allowed list ['96']. Using server default '96'.`, which is harmless [V].
 
 Init log lines, each prefixed `[crealityprint-init]` [V, code]:
 
@@ -52,7 +51,7 @@ GTK3 app with WebKitGTK 4.1, `CP_PRINTER=Creality K1C`, GPU passed through, Selk
 - **3D view at `GDK_SCALE=2`** [V]: the GL canvas fills its area at device resolution (not the quarter-size viewport that is the usual GTK3 HiDPI bug in Prusa-family forks). Wheel zoom works. Hover-then-click on a cube selects it; a click about 35 CSS px beside it selects nothing; right-click opens the object menu at the pointer; dragging moves the cube with the pointer. The unscaled baseline behaves the same.
 - **Sharpness**: on a 1:1 device-pixel crop of the "Process" header at the same on-screen size, an edge measure of about 3850 when stretched against about 5860 when drawn at 2x on the full-resolution desktop [V].
 - **Not checked**: the slice preview's legend and layer slider, and the fixed-size dialogs of #589/#654 (see [app.md](app.md)). The printer picker and context menus were fine.
-- The labwc title bar stays at 1x (thin). The app runs maximized, so it barely matters [V].
+- The window manager's title bar stays at 1x (thin). The app runs maximized, so it barely matters [I: seen with labwc on the previous base].
 
 Effect of the DPI pin by client (1600×900 CSS window) [V]:
 

@@ -14,7 +14,7 @@
 #   the project (the app asks first, but it's more intrusive).
 
 readonly watch_dir="${SELKIES_FILE_MANAGER_PATH:-${FILE_MANAGER_PATH:-/config/Desktop}}"
-# The app's Xwayland display; the container env says :1 (docs/research/base-image.md).
+# The app's Xwayland display; the image env says :1 (docs/research/base-image.md).
 export DISPLAY=:0
 readonly model_pattern="${AUTO_OPEN_PATTERN:-\.(stl|obj|step|stp|amf|ply|oltp)$}"
 

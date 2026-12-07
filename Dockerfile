@@ -4,7 +4,7 @@
 # Why each choice was made: docs/research/decisions.md (evidence in the other docs/research/ docs).
 
 # Pinned by digest so a base change only arrives through a reviewed Renovate PR (see docs/research/decisions.md).
-ARG BASE_IMAGE=ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:fd79232cd3b1ce0810ab84494fc0cc79e297981fd42101d74aab673f969574cb
+ARG BASE_IMAGE=ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:a6358fc735908de98a673a832c80b359958cc54594d33b6f8d60adc6da71c8d7
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE}
@@ -28,12 +28,12 @@ ENV TITLE="Creality Print" \
     SELKIES_AUDIO_ENABLED=false
 
 # Runtime deps. ldd on the AppImage only misses webkit2gtk-4.1 (+ its jsc/soup deps).
-# inotify-tools + jq: upload watcher and first-run seeding. mesa-utils: glxinfo for GPU diagnostics.
+# inotify-tools + jq: upload watcher, first-run seeding, the launcher's session import.
+# mesa-utils: glxinfo for GPU diagnostics.
 # Deliberately NOT installed: the optional gstreamer set (camera works without it), vainfo (black
 # stream on Intel Gen9), firefox and variable UI fonts (crash the app). See docs/research/decisions.md.
-# vainfo is also purged, in case a base update ships it (the Rust Selkies base does): with it,
-# the base's init-video picks the i965 driver on Intel Gen9 and the stream goes black
-# (docs/research/gpu.md). A no-op while it isn't installed.
+# vainfo is also purged, because the base ships it: with it, the base's init-video picks the
+# i965 driver on Intel Gen9 and the stream goes black (docs/research/gpu.md).
 # Package versions aren't pinned: each build gets the current trixie packages, and the weekly
 # uncached rebuild picks up their security fixes.
 # hadolint ignore=DL3008
@@ -58,13 +58,6 @@ RUN \
 COPY build/fetch-crealityprint.sh /tmp/fetch-crealityprint.sh
 RUN --mount=type=secret,id=github_token,required=false \
   bash /tmp/fetch-crealityprint.sh "${CREALITYPRINT_VERSION}" && \
-  rm -rf /tmp/*
-
-# Patch the base image's Selkies so it doesn't poll its key loops while nobody types
-# (docs/research/base-image.md). Fails the build when a base update changes the patched code.
-COPY build/patch-selkies.sh build/patches/ /tmp/patch-selkies/
-RUN \
-  bash /tmp/patch-selkies/patch-selkies.sh /tmp/patch-selkies/selkies-*.patch && \
   rm -rf /tmp/*
 
 COPY /root /

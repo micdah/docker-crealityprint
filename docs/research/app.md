@@ -90,14 +90,14 @@ Measured on 7.3.1 [V]:
 
 ## How it starts
 
-- **Chain** [V]: labwc runs its autostart file, which the base copies once from the image's `/defaults/autostart_wayland` into `/config/.config/labwc/autostart`. It runs `/usr/local/bin/crealityprint`. That script exports `GDK_BACKEND=x11` and runs `/opt/crealityprint/AppRun`. Both desktop menus call the same launcher.
-- **Display.** In Wayland mode (`PIXELFLUX_WAYLAND=true`) the app is an X11 client on Xwayland `:0`, inside labwc. The container env says `DISPLAY=:1` (the X11-mode default), so every helper that talks to the app sets `DISPLAY=:0` itself [V].
+- **Chain** [V]: Selkies' window manager runs its autostart file, which the base copies once from the image's `/defaults/autostart_wayland` into `/config/.config/labwc/autostart`. It runs `/usr/local/bin/crealityprint`. That script exports `GDK_BACKEND=x11` and runs `/opt/crealityprint/AppRun`. Both desktop menus call the same launcher.
+- **Display.** In Wayland mode (`PIXELFLUX_WAYLAND=true`) the app is an X11 client on Xwayland `:0`, which the window manager runs. The image env says `DISPLAY=:1` (the X11-mode default), so every helper that talks to the app sets `DISPLAY=:0` and takes on the session's environment itself (see [base-image.md](base-image.md)) [V].
 - **Why X11.** Native Wayland has open upstream bugs: no filament popup (a comment in #552), an "Add printer" dialog that spins forever (#478) and broken HiDPI scaling (#440). Creality's own Debian 13 guide (below) also sets `GDK_BACKEND=x11`. The setting is not A/B-tested in this image [I].
-- **Process environment** [V]: user `abc`, `HOME=/config`, `XDG_RUNTIME_DIR=/config/.XDG`, `LC_ALL=C`, `GDK_BACKEND=x11`, `DISPLAY=:0`, `XDG_CURRENT_DESKTOP=labwc:wlroots`. The image also sets `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`; without a CA path the app reports "not connected to the internet" (#452) [V, issue].
+- **Process environment** [V]: user `abc`, `HOME=/config`, `XDG_RUNTIME_DIR=/config/.XDG`, `LC_ALL=C`, `GDK_BACKEND=x11`, `DISPLAY=:0`, `DBUS_SESSION_BUS_ADDRESS=unix:path=/config/.XDG/bus`, `XDG_CURRENT_DESKTOP=selkies`. The image also sets `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`; without a CA path the app reports "not connected to the internet" (#452) [V, issue].
 - **Processes** [V]: `CrealityPrint` plus one `WebKitWebProcess` and one `WebKitNetworkProcess` per embedded web view (4 of each at idle).
 - **Sandboxing.** No `seccomp=unconfined` is needed. WebKit's `bubblewrap` is installed as a dependency. Whether WebKit actually sandboxes is unknown [V start, I sandbox].
-- **Logs.** The app's stdout and stderr don't reach `docker logs`, because the base sends labwc's output to `/dev/null` (see [base-image.md](base-image.md)). Each process writes `log/debug_<date>_<pid>.log.0` in the data directory (`/config/.config/Creality/Creality Print/7.3/`, see [persistence.md](persistence.md)) [V]. The binary has log-cleanup code, so old logs shouldn't pile up [I].
-- **Restarting only the app.** There is no s6 service for the app. Start it again from the desktop's right-click menu, or as `abc` with `DISPLAY=:0 /usr/local/bin/crealityprint`. The idle-quit daemon starts it the same way (see [idle-quit.md](idle-quit.md)).
+- **Logs.** The app's stdout and stderr don't reach `docker logs`, because the base sets `SELKIES_APP_LOGS=false` (see [base-image.md](base-image.md)); `true` keeps them. Each process writes `log/debug_<date>_<pid>.log.0` in the data directory (`/config/.config/Creality/Creality Print/7.3/`, see [persistence.md](persistence.md)) [V]. The binary has log-cleanup code, so old logs shouldn't pile up [I].
+- **Restarting only the app.** There is no s6 service for the app. Start it again from the desktop's right-click menu ("Relaunch" or "Creality Print"), or as `abc` with `/usr/local/bin/crealityprint`, which takes on the session's environment. The idle-quit daemon starts it that way, holding the window manager's autostart lock (see [idle-quit.md](idle-quit.md)).
 - **Harmless log noise** [V]: `OnInit memory total_bytes 0` (the app can't read memory info in the container; any effect on auto-tuning is unknown [I]); `Unable to init GLAD OpenGL loader` three times at start, with and without a GPU.
 - **Internal HTTP server.** The app serves `127.0.0.1:13666` (it tries up to 19 higher ports if that one is busy), on loopback only. It relays printer camera video to the web views, serves the device-manager page (`…/deviceMgr/index.html?…&port=13666`) and receives third-party login callbacks. It is not reachable from outside the container [V, source and app log].
 
@@ -123,10 +123,10 @@ What the 7.3.1 source does (`InstanceCheck.cpp`, `Plater.cpp`) [V]:
   - a single 3MF: `open_3mf_file()`. On a non-empty plate the "Drop project file" dialog offers *Open as project* or *Import geometry only* (the default). *Open as project* asks to save unsaved changes first [V];
   - G-code: `load_gcode()`, preview only. Models mixed with G-code are refused with an info box.
 - **No option chooses "import" over "open as project" on the command line.** Files passed to a first instance open as its startup project. A `crealityprintlink://open/` argument forces forwarding; the image doesn't use it.
-- **The session bus** comes from X11 autolaunch on `:0` (`dbus-x11`). The system bus is off in this image, and the app doesn't need it [V].
+- **The session bus** is the one `selkies session` runs at `/config/.XDG/bus`; the session also runs an unprivileged system bus, which the app doesn't need (see [base-image.md](base-image.md)) [V].
 - **The instance lock** is `cache/<hash>.lock` in the data directory (`fcntl`). A lock left by a killed app is harmless; the next start runs normally [V].
 
-The image's `/usr/local/bin/crealityprint-open <file>…` finds the bus name with `ListNames`, builds the message as above and calls `AnotherInstance` on `DISPLAY=:0`. It exits 1 when no app is on the bus. The upload watcher built on it is in [files.md](files.md).
+The image's `/usr/local/bin/crealityprint-open <file>…` finds the bus name with `ListNames`, builds the message as above and calls `AnotherInstance` on the session's bus, taking on the session's environment first. It exits 1 when no app is on the bus. The upload watcher built on it is in [files.md](files.md).
 
 ## First run
 
@@ -164,7 +164,7 @@ The image starts the app with no arguments, or with files from the upload watche
 |---|---|---|
 | #607, #621, #637 | Variable UI font crashes the app at start | Base has none; don't add one. CI smoke and e2e tests catch it |
 | #610 | The generic AppImage fails on Ubuntu 22.04-based systems | Trixie has glibc 2.41 and webkit2gtk-4.1 [V] |
-| #567 | Preferences crash with pango 1.57 (Fedora 44) | 7.3.2 bundles pango 1.52.2 and puts it first; on Ubuntu 26.04 (pango 1.57), Preferences, a slice and Preview work [V, Rust Selkies trial]. See [selkies-rust.md](selkies-rust.md) |
+| #567 | Preferences crash with pango 1.57 (Fedora 44) | 7.3.2 bundles pango 1.52.2 and puts it first; on Ubuntu 26.04 (pango 1.57), Preferences, a slice and Preview work [V, trial on the base's `dev` tag] |
 | #452 | "Not connected to the internet" without a CA path | `SSL_CERT_FILE` is set |
 | #440, #478, a comment in #552 | Native Wayland: HiDPI scaling, "Add printer" spins, filament popup missing | App runs on Xwayland |
 | #589, #654 | Fixed-size dialogs clipped, OK button missing; a fix is announced for a release after 7.3.2 | A small browser window may hit it; use at least 1080p [I] |

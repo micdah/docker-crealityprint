@@ -47,9 +47,9 @@ In `/config` [V]:
 | `.cache/CrealityPrint/` | WebKit caches. The app deletes this dir when it installs newer bundled vendor profiles |
 | `.Creality/crealityprint_squirrel/<app version>/` | One empty dir per app version that has run (updater bookkeeping [I]) |
 | `.cache/mesa_shader_cache_db/` | Mesa shader cache |
-| `.dbus/session-bus/` | X11 D-Bus autolaunch state. It provides the app's session bus |
+| `.dbus/session-bus/` | X11 D-Bus autolaunch state from older versions of the image; unused now |
 | `.config/labwc/`, `.config/pulse/`, `.local/bin/`, `.bashrc`, `.Xresources`, `ssl/` | Desktop and base image files (see below) |
-| `.XDG/` | `XDG_RUNTIME_DIR`. The base deletes it every start |
+| `.XDG/` | `XDG_RUNTIME_DIR`: the session bus, the session environment file, sockets. Selkies empties it every start |
 | The upload folder (default `Desktop/`) | See [files.md](files.md) |
 
 Selkies' stream settings are kept in the browser's localStorage, not in `/config`.
@@ -124,14 +124,15 @@ Tested 7.2.1 → 7.3.1 [V]: the manifest named `source_directory` `7.0`. The rep
 
 ## Ownership repair
 
-Why: the base's `init-adduser` sets `abc` to `PUID`/`PGID` and then runs `lsiown abc:abc /app /config /defaults`, which without `-R` fixes only those dirs themselves [V]. After a `PUID` change everything inside keeps the old owner, and the whole desktop fails: a black page with "WebSocket disconnected", no compositor, and a log that ends at "Waiting for socket at /config/.XDG/wayland-1" [V].
+Why: the base's `init-adduser` sets `abc` to `PUID`/`PGID` and then runs `lsiown abc:abc /app /config /defaults`, which without `-R` fixes only those dirs themselves [V]. After a `PUID` change everything inside keeps the old owner, and the whole desktop fails: Selkies runs as `abc`, can't empty `.XDG` or read the HTTPS key, loops on "cannot make a runtime directory" and never serves [V, on the trial of this base; the previous base showed a black page instead].
 
 What `init-crealityprint-config` does at every start [V, code]:
 
-- It checks `/config/.config`, `.local`, `.cache`, `.Creality` and `.dbus` down to two levels (`find -maxdepth 2` for a uid or gid other than `abc`'s). Two levels because the base already re-owns the top-level dirs.
-- If any path there has another owner or group, it logs "`<path>` is not owned by UID:GID; re-owning the desktop and app state in /config" and runs `lsiown -R abc:abc` on all five dirs.
+- It checks `/config/.config`, `.local`, `.cache`, `.Creality`, `.XDG`, `ssl` and `.dbus` down to two levels (`find -maxdepth 2` for a uid or gid other than `abc`'s). Two levels because the base already re-owns the top-level dirs.
+- If any path there has another owner or group, it logs "`<path>` is not owned by UID:GID; re-owning the desktop and app state in /config" and runs `lsiown -R abc:abc` on all of them.
   - `.Creality` holds the updater bookkeeping.
-  - `.dbus` is mode 0700. If `abc` can't read it, the app gets no session bus, and the upload watcher can't hand files to it.
+  - `.XDG` is the session's runtime dir, and `ssl/cert.key` is mode 0600; Selkies needs both as `abc`.
+  - `.dbus` is kept from older versions of the image, whose session bus came from X11 autolaunch.
 - The upload folder is re-owned at its top level only, so a NAS share mounted inside it is never chowned.
 
 CI (`persistence.spec.js`) restarts an existing `/config` with `PUID`/`PGID` 4321. The desktop and app start, settings are kept, and an upload still reaches the app over D-Bus [V].
@@ -179,14 +180,14 @@ The base's `init-selkies-config` [V; edits tested across re-creates]:
 | File | At every start | Your edits |
 |---|---|---|
 | `.config/labwc/autostart` | Copied only if missing; owner and mode reset | Kept |
-| `.config/labwc/menu.xml` | Copied once and backed up to `menu.xml.bak`, then restored from `menu.xml.bak` every start | Lost; edit `menu.xml.bak` instead |
-| `.config/labwc/rc.xml` | Regenerated from `/defaults/labwc.xml` | Lost |
-| `.XDG/` | Deleted and recreated | — |
+| `.config/labwc/menu.xml` | No longer copied: the image's menu goes to `/etc/xdg/labwc/menu.xml` every start. An unmodified copy from an older base is deleted; an edited one is kept and restored from `menu.xml.bak` | Edit `menu.xml.bak` |
+| `.config/labwc/rc.xml` | No longer written. An unmodified copy from an older base is deleted | Kept |
+| `.XDG/` | Emptied by Selkies | — |
 | `.local/bin/proot-apps…` | Replaced when the bundled version differs | — |
 | `.bashrc` | Lines appended if missing | Kept |
 | `ssl/`, `.Xresources` | Created if missing | Kept |
 
-A new image's autostart and menus never reach an existing volume, so they call one launcher path that never changes, `/usr/local/bin/crealityprint` (see [app.md](app.md) and [decisions.md](decisions.md)). None of these files touch the app's data dir.
+A new image's autostart never reaches an existing volume, so it and the menu call one launcher path that never changes, `/usr/local/bin/crealityprint` (see [app.md](app.md) and [decisions.md](decisions.md)). None of these files touch the app's data dir.
 
 ## Storage notes
 

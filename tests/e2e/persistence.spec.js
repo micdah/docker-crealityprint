@@ -43,7 +43,7 @@ test.describe.serial('persistence', () => {
 
   test('a PUID/PGID change on an existing /config still starts the desktop and app', async ({ page, startApp }, testInfo) => {
     test.skip(!configDir, 'needs the config from the previous test');
-    // The watcher also proves the app still has its session D-Bus (state in /config/.dbus).
+    // The watcher also proves the app still reaches the session's D-Bus (in /config/.XDG).
     const app = await startApp({
       label: 'persist-puid',
       configDir,

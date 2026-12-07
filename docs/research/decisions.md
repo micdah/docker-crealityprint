@@ -9,7 +9,7 @@ Tags: **[V]** verified (seen in source, or tested with this image or its researc
 - `ghcr.io/linuxserver/baseimage-selkies:debiantrixie`, pinned by digest in the `Dockerfile`. Renovate proposes digest bumps as PRs, and each one runs the full CI.
   - The Creality Print AppImage is built on Ubuntu 24.04 and links webkit2gtk-4.1 and libsoup-3, which Debian trixie provides [V].
   - Pinned because LinuxServer changes the base image without release notes.
-  - Rejected: `ubunturesolute`. Its pango 1.57 crashed AppImages built against an older pango: docker-orcaslicer moved to trixie for this (docker-orcaslicer #36), and Creality Print #567 showed the same crash [V, issues]. Creality Print 7.3.2 now bundles its own pango 1.52.2 and puts it first on its library path, and it ran on Ubuntu 26.04 in the Rust Selkies port (see [selkies-rust.md](selkies-rust.md)) [V]. So pango is no longer a reason against an Ubuntu base; GTK and WebKit still come from the host. `ubuntunoble` is deprecated upstream.
+  - Rejected: `ubunturesolute`. Its pango 1.57 crashed AppImages built against an older pango: docker-orcaslicer moved to trixie for this (docker-orcaslicer #36), and Creality Print #567 showed the same crash [V, issues]. Creality Print 7.3.2 now bundles its own pango 1.52.2 and puts it first on its library path, and it ran on Ubuntu 26.04 in a trial on the base's `dev` tag [V]. So pango is no longer a reason against an Ubuntu base; GTK and WebKit still come from the host. `ubuntunoble` is deprecated upstream.
 - Wayland mode (`PIXELFLUX_WAYLAND=true`), as in docker-orcaslicer. The launcher puts the app on Xwayland `:0` with `GDK_BACKEND=x11` [I: copied from docker-orcaslicer and not A/B-tested here; Creality Print's native Wayland mode has open upstream bugs]. The helper scripts depend on this: they reach the app on `DISPLAY=:0`.
 - amd64 only. Creality publishes no aarch64 AppImage [V].
 
@@ -32,7 +32,7 @@ Tags: **[V]** verified (seen in source, or tested with this image or its researc
 Not installed, on purpose:
 
 - **The optional gstreamer plugins** (`-gl`, `-libav`, `-plugins-bad`, `-tools`, `-x`). Both camera paths (MJPEG and WebRTC) work without them, and they cost about 250 MB [V, K1C]. `-plugins-base` and `-plugins-good` come in anyway as webkit dependencies.
-- **`vainfo`.** It re-arms the base's i965 probe, which picks the i965 VA driver on Intel Gen9 (UHD 630) and gives a black stream [V]. The build purges it in case a base update ships it (the Rust Selkies base does), and the smoke test fails if it is present.
+- **`vainfo`.** It re-arms the base's i965 probe, which picks the i965 VA driver on Intel Gen9 (UHD 630) and gives a black stream [V]. The base ships it, so the build purges it, and the smoke test fails if it is present.
 - **Firefox** (about 250 MB). It is only needed for Google/Apple login to Creality Cloud, which opens a browser inside the container. Email/password and QR-code login run in the app's own web view [V source; not tested with a real account].
 - **Variable UI fonts** (`fonts-adwaita`, Cantarell VF). The app's static FreeType crashes on variable fonts (Creality Print #607, #621, #637) [V, issues]. The base currently has none; its sans-serif is Noto Sans [V].
 - **`libwx-perl`, `libmspack0` and locale generation**, which docker-orcaslicer has. Not needed: `libmspack` is bundled, and `AppRun` forces `LC_ALL=C` [V].
@@ -41,7 +41,7 @@ Not installed, on purpose:
 
 - **Opt-in `CP_UI_SCALE`** (whole numbers 1–4) becomes `GDK_SCALE` in the launcher, so the app draws itself larger at the browser's full resolution. Init then pins `SELKIES_SCALING_DPI=96` unless the user set it, so Selkies' UI Scaling stays at 100 % for every browser. The scale is per container (see [hidpi.md](hidpi.md)) [V].
 - Rejected:
-  - **Selkies' own UI Scaling:** labwc applies it as an output scale and stretches the Xwayland app as a bitmap, which blurs it (and on top of `CP_UI_SCALE` makes it 4x).
+  - **Selkies' own UI Scaling:** the compositor applies it as an output scale and stretches the Xwayland app as a bitmap, which blurs it (and on top of `CP_UI_SCALE` makes it 4x).
   - **Asking users to pick 100 % in the sidebar:** the choice is stored per browser, so every new browser starts at 200 % again.
   - **Turning off "HiDPI (Pixel Perfect)":** the browser then stretches the stream.
   - **Fractional scales** (`GDK_DPI_SCALE` alone, or 2x with smaller text): text only, or still a 2x layout; GTK3 has no fractional widget scale.
@@ -49,12 +49,12 @@ Not installed, on purpose:
 
 ## Services and defaults
 
-- **System D-Bus off** (`svc-dbus` runs `sleep infinity`), as in docker-orcaslicer, which turned it off after `hostname1` activation failed with permission errors (docker-orcaslicer #24). Creality Print runs fine without it [V]; whether it would hit the same errors is untested [I]. The app's session bus comes from X11 autolaunch on `:0`, and that is enough for single-instance forwarding [V].
+- **D-Bus as the session runs it.** `selkies session` runs the session bus and an unprivileged system bus; the image overrides neither. Helpers started from outside the session take on its environment, so they reach the same bus (see [base-image.md](base-image.md)) [V].
 - **`SELKIES_AUDIO_ENABLED=false`.** The app needs no sound. In a connected session, pulseaudio alone took about 300 wakeups/s and 2.1 % of a core [V]; with pcmflux, audio is estimated at about 400/s and 3 % [I: per-process attribution, no on/off comparison yet, see Open questions]. Users can set it back to `true`.
 
-- **Selkies' idle key loops are patched at build time** (`build/patches/`, see [base-image.md](base-image.md)). Two always-on loops woke the container about 60 times a second with nobody typing; the patch parks them until a client message arrives, and the build fails if the patch no longer applies exactly [V].
-  - Rejected: a setting (none exists); waiting for upstream (the Python server is frozen, and the Rust rewrite keeps the same timers); replacing the two methods from outside, e.g. via `sitecustomize.py` (an upstream change would be silently overwritten instead of failing the build); slowing the loops down (stuck-key release and key repeat would get slower).
-  - Not filed upstream: the Rust rewrite keeps the same timers (see the Rust Selkies section below).
+- **Selkies' idle input timers are accepted.** The server wakes about 100 times a second with nobody connected, and no setting reaches it (see [base-image.md](base-image.md)). The image patched the Python server's equivalent loops; the Rust server is a prebuilt binary.
+  - Rejected: building our own patched Selkies bundle (the toolchain, the web client build, and matching the exact release the base ships); staying on the Python base (it gets no more base security rebuilds).
+  - Offered upstream instead: the loops park while no key is pressed (`micdah/selkies:fix/park-idle-key-loops`, see [base-image.md](base-image.md)).
 
 ## Launch and first run
 
@@ -63,7 +63,7 @@ Not installed, on purpose:
   - Always: decline the telemetry prompt (`privacyInfo.json` with `check: false`), and point Import/Export at the upload folder.
   - With `CP_PRINTER`: also add that printer with its vendor's default process and filament presets, which skips the setup wizard. A seed without `models` and `presets` leaves an unusable empty printer [V]. An unknown printer name logs a warning and leaves the wizard on.
   - Later starts never touch `Creality.conf`.
-- **Ownership repair at start.** If anything in `/config/{.config,.local,.cache,.Creality,.dbus}` (two levels deep) isn't owned by `abc`'s uid and gid, those trees are re-owned recursively. Without this the desktop doesn't start after a PUID change [V]. The upload folder itself is re-owned non-recursively, so a NAS share mounted below it is never touched.
+- **Ownership repair at start.** If anything in `/config/{.config,.local,.cache,.Creality,.XDG,ssl,.dbus}` (two levels deep) isn't owned by `abc`'s uid and gid, those trees are re-owned recursively. Without this the desktop doesn't start after a PUID change: the Selkies server runs as `abc`, must empty `.XDG` and read the 0600 HTTPS key [V]. The upload folder itself is re-owned non-recursively, so a NAS share mounted below it is never touched.
 
 ## Files
 
@@ -80,22 +80,21 @@ Not installed, on purpose:
 ## Close when idle
 
 - Opt-in `IDLE_QUIT=true` closes the app and its WebKit helpers (SIGTERM) after `IDLE_QUIT_AFTER` seconds without a browser. It starts the app again when a browser connects, but only if the timer closed it.
-- It stays off next to the base's app restarter (`RESTART_APP`, which `HARDEN_OPENBOX` also turns on, and the Rust base's `SELKIES_APP_RESTART` and `EXIT_ON_APP_CLOSE`): a restarter undoes every idle close [V].
+- It stays off next to the base's app restarters (`RESTART_APP`, which `HARDEN_OPENBOX` also turns on, `SELKIES_APP_RESTART` and `EXIT_ON_APP_CLOSE`): a restarter undoes every idle close [V].
+- An app the daemon starts holds the window manager's autostart lock, so the menu's "Relaunch" doesn't start a second one [V: the lock; the click untested].
 - Rejected:
   - **Freezing the app** (SIGSTOP/SIGCONT). The K1 WebRTC camera never recovered after a freeze, and the memory stays allocated [V].
-  - **The base's `RESTART_APP` watchdog.** It polls with `pgrep` once a second, forever, and it would restart an app the idle timer had just closed.
+  - **The base's `RESTART_APP`.** The window manager would restart an app the idle timer had just closed. (On the previous base it was a watchdog that polled with `pgrep` once a second, forever.)
 
-## Rust Selkies: prepare, don't move yet
+## Selkies 2.3.0 (Rust)
 
-- **Stay on today's Python `debiantrixie` base.** Upstream rewrote Selkies in Rust (the base's `dev` tag, on Ubuntu 26.04 with a redesigned session). A trial port works, but `dev` is a floating pre-release whose contract still changes, and its server brings back the always-on key timers that the image patches out (see [selkies-rust.md](selkies-rust.md)) [V].
-- The changes that already pay off today are in: the `IDLE_QUIT` restarter guard, the separate base-image Renovate PR and the `vainfo` purge. The rest of the port waits.
-- **Revisit** at Selkies 2.3.0 or when `debiantrixie` switches to the Rust server, whichever comes first. The switch fails the base-image PR at the patch step, so it can't slip in unnoticed. Port within a few weeks of it, because the old digest then gets no base security rebuilds.
-- The idle-timer regression isn't filed upstream; watch for a fix, and accept the cost if none comes.
-- Rejected: moving to `dev` now; building our own patched Rust bundle; a CI job against `:dev`.
+- **Moved when `debiantrixie` switched**, in December 2026, from Selkies 2.2.1 (Python) to 2.3.0 (one Rust bundle with its own window manager, no nginx or labwc). The old digest would get no more base security rebuilds [V].
+- What the move took: dropping the Selkies patch layer and the `svc-dbus` override, ordering our services after `svc-selkies`, the session-environment and autostart-lock helpers, and re-owning `.XDG` and `ssl` ([base-image.md](base-image.md)). docker-orcaslicer needed only the `svc-dbus` change.
+- **Cost accepted:** about 100 Selkies wakeups a second at idle, against 8 for the whole container with the Python patch (see [base-image.md](base-image.md)). Gains: no labwc or nginx under load (about 5 points of a core when orbiting), less memory, a smaller image and a faster start.
 
 ## Versions and CI
 
-- **Track every plain `vX.Y.Z` release, including the ones GitHub flags as prerelease,** because creality.com offers those as the current download (7.3.2 was one) [V]. Suffixed tags (`-Beta`, …) are excluded. Each release arrives as its own Renovate PR. The base-image digest gets its own weekly PR, so a bump that fails the build (e.g. at the patch step) doesn't hold up the other tooling updates, which come in one weekly PR.
+- **Track every plain `vX.Y.Z` release, including the ones GitHub flags as prerelease,** because creality.com offers those as the current download (7.3.2 was one) [V]. Suffixed tags (`-Beta`, …) are excluded. Each release arrives as its own Renovate PR. The base-image digest gets its own weekly PR, so a bump that fails the build or the tests (a changed base contract) doesn't hold up the other tooling updates, which come in one weekly PR.
   - Rejected: `releases/latest` (stable only), which would lag behind creality.com; and a separate `:beta` tag.
 - **Image tags:** `:latest`, `:<version>` and `:<version>-r<run>`. `latest` is rebuilt weekly without the build cache, so the Debian packages pick up security fixes.
 - **CI publishes the exact image it tested.**
@@ -109,9 +108,9 @@ Not installed, on purpose:
 | ABI drift in a base bump (pango, glib) | Crashes, e.g. in Preferences | CI runs e2e on every Renovate PR; also open Preferences, slice and open Preview by hand (not in CI) |
 | Asset naming changes | The build fails at asset selection | Adjust the regex in `build/fetch-crealityprint.sh` |
 | A base bump changes Selkies' DPI handling (the operator lock, the default-DPI rule, the output-scale model) | `CP_UI_SCALE` turns blurry again | `scale.spec.js` checks the Xwayland size and that UI Scaling is hidden |
-| A base bump changes Selkies' patched file | The base-image PR fails at the patch step | Re-read the two loops and `on_message`, regenerate the patch ([base-image.md](base-image.md)) |
 | A variable UI font in the base | The app crashes at start | CI smoke and e2e tests fail |
-| `debiantrixie` switches to the Rust Selkies | The base-image PR fails at the patch step | Port the image: the known breakages (the `svc-dbus` override, services that depend on the removed `svc-de`, ownership of `/config/.XDG` and `ssl` after a `PUID` change), the idle-timer regression and Mesa 26's #604 risk are listed with a checklist in [selkies-rust.md](selkies-rust.md) [V] |
+| A base bump changes the session contract (the session environment file, the autostart lock, `svc-selkies`, the menus) | Helpers can't reach the app, a second app starts, or boot hangs | `idle`, `watcher` and smoke tests; re-read `init-selkies-config` and `selkies-wm`'s `session.rs` ([base-image.md](base-image.md)) |
+| Upstream parks, or adds to, the idle input timers | `input.spec`'s wakeup samples move | Lower or raise its limit, re-measure the idle cost ([base-image.md](base-image.md)) |
 | Intel GPU hang after slicing on Mesa 26 (Creality Print #604) | The base moves to Mesa 26 (now 25.0.7) | `INTEL_DEBUG=noccs` |
 | Creality Cloud may identify the device by MAC address [I] | Re-login after a re-create (new MAC) | Optional fixed `mac_address:`, untested |
 | Unsaved-project backup lives in `/tmp` | Lost on re-create; often not offered after a `docker restart`, because the restarted app gets the same PID and takes the backup for its own [V] | Documented in the README: save projects |
