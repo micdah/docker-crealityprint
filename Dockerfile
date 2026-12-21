@@ -4,7 +4,7 @@
 # Why each choice was made: docs/research/decisions.md (evidence in the other docs/research/ docs).
 
 # Pinned by digest so a base change only arrives through a reviewed Renovate PR (see docs/research/decisions.md).
-ARG BASE_IMAGE=ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:eb20152fcf002a3dcbe1af86277b42af9c03d6fad31d03666dac63ec793b4103
+ARG BASE_IMAGE=ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:6a79ef677c8d6e16fd6513bff6eb7d6069075171c4cf5bac22b76b7b907746b3
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE}
