@@ -1,7 +1,21 @@
 // First-run seeding: CP_PRINTER skips the wizard; without it only the defaults are seeded.
 const { test, expect } = require('./lib/fixtures');
+const { poll } = require('./lib/app');
 const { openSession } = require('./lib/selkies');
 const { snap } = require('./lib/evidence');
+
+// The app rewrites the seeded entry to its full version only when it accepts the answer. Otherwise
+// it leaves the entry alone and shows the telemetry dialog.
+async function expectTelemetryDeclined(app) {
+  const buildVersion = await app.exec('cat /build_version');
+  const appVersion = buildVersion.match(/CrealityPrint-V([0-9.]+)-/)[1];
+  await poll('the app to accept the telemetry opt-out', async () => {
+    const { list } = await app.readAppFile('privacyInfo.json');
+    return list[0].version === appVersion;
+  }, { timeoutMs: 60000 });
+  const { list } = await app.readAppFile('privacyInfo.json');
+  expect(list).toEqual([{ check: false, version: appVersion }]);
+}
 
 test.describe('first-run seed', () => {
   test('CP_PRINTER seeds the printer and presets and skips the wizard', async ({ page, startApp }, testInfo) => {
@@ -20,8 +34,7 @@ test.describe('first-run seed', () => {
     expect(conf.recent.last_opened_folder).toBe('/config/Desktop');
     expect(conf.app.last_export_path).toBe('/config/Desktop');
 
-    const privacy = await app.readAppFile('privacyInfo.json');
-    expect(privacy.list[0].check).toBe(false);
+    await expectTelemetryDeclined(app);
 
     await openSession(page, app.httpsUrl);
     await snap(page, testInfo, 'Seeded first start: Prepare view with Creality K1C, Hyper PLA, 0.20mm Standard; no wizard');
@@ -43,8 +56,7 @@ test.describe('first-run seed', () => {
     expect(conf.recent.last_opened_folder).toBe('/config/models');
     expect(conf.app.last_export_path).toBe('/config/models');
 
-    const privacy = await app.readAppFile('privacyInfo.json');
-    expect(privacy.list[0].check).toBe(false);
+    await expectTelemetryDeclined(app);
 
     await openSession(page, app.httpsUrl);
     await snap(page, testInfo, 'Unseeded first start, 20 s after launch (no printer configured; expected: the setup wizard)');
