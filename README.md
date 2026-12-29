@@ -55,14 +55,31 @@ Everything lives in the `/config` volume:
 - the app's web storage;
 - the files you upload.
 
-Restarting, re-creating or upgrading the container keeps them all. When Creality moves to a new settings folder (as with 7.0 → 7.3), the app migrates your settings itself. Changing `PUID`/`PGID` on an existing `/config` is handled: the image re-owns the app and desktop state at startup. (The upload folder is only re-owned at its top level, so a NAS share mounted inside it is never touched.)
+Restarting, re-creating or upgrading the container keeps them all. When Creality moves to a new settings folder (as with 7.3 → 8.0), the app migrates your settings itself. **Creality K3 owners:** read [Upgrading a K3 to 8.0.0](#upgrading-a-k3-to-800) first. Changing `PUID`/`PGID` on an existing `/config` is handled: the image re-owns the app and desktop state at startup. (The upload folder is only re-owned at its top level, so a NAS share mounted inside it is never touched.)
 
 Back up by copying the `config` folder while the container is stopped. The only state outside `/config` is the app's crash-recovery copy of an *unsaved* project (in `/tmp`). A re-create deletes it, and after a container restart the app often doesn't offer it, so save your projects.
+
+### Upgrading a K3 to 8.0.0
+
+Creality Print 8.0.0 can't start with settings from 7.3 when a K3 is selected: you get a black desktop ([CrealityPrint #711](https://github.com/CrealityOfficial/CrealityPrint/issues/711)). The K3 is the only printer whose presets were renamed, and new K3 setups work. Either:
+
+- **Stay on 7.3:** use the image tag `:7.3.3`. This also works after a failed upgrade, because your 7.3 settings are left untouched.
+- **Or fix the preset names:** start 8.0.0 once, stop the container, and change `presets` in `/config/.config/Creality/Creality Print/8.0/Creality.conf` to the new names (for a 0.4 mm nozzle), then start it again:
+
+  ```json
+  "presets": {
+      "machine": "Creality K3 0.4 nozzle",
+      "process": "0.20mm Standard @Creality K3 0.4 nozzle",
+      "filaments": [ "Hyper PLA @Creality K3 0.4 nozzle" ]
+  }
+  ```
+
+Your own process and filament presets based on the old K3 presets don't carry over. The app keeps them in `8.0/migration/quarantine/`.
 
 ### First run
 
 On a fresh `/config` the image always:
-- declines Creality's "User Experience Improvement Program" (telemetry) prompt;
+- declines Creality's "User Experience Improvement Program" (telemetry) prompt (the app asks again after an upgrade to a new major version);
 - points the app's Import/Export dialogs at the upload folder.
 
 Set `CP_PRINTER` (plus optional `CP_NOZZLE` and `CP_REGION`) to skip the setup wizard. The printer is then added with its default process and filament presets. The name must match the app's printer list, e.g. `Creality K1C`, `Creality K1 Max`, `Creality K2 Plus`. An unknown name logs a warning and you get the normal wizard.

@@ -3,10 +3,10 @@
 Where the app and the desktop keep their state, how it survives a restart, a re-create and an upgrade, and what the image does to `/config` at start (ownership repair, first-run seed).
 
 Tags: **[V]** verified (seen in source, or tested with this image or its research builds), **[I]** inferred.
-Verified against: Creality Print 7.2.1, 7.3.1, 7.3.2 (source at v7.3.2 and v7.2.1); base image `debiantrixie`.
+Verified against: Creality Print 7.2.1, 7.3.1, 7.3.2, 7.3.3 and 8.0.0 (source at v7.2.1, v7.3.2 and v8.0.0); base image `debiantrixie`.
 
-- All state lives in `/config`, the linuxserver home directory and the image's only volume. The app's data dir is `/config/.config/Creality/Creality Print/7.3/` for 7.3.x [V].
-- Settings, presets, printers and preferences survive `docker restart`, `docker rm` plus re-create, an upgrade and a downgrade within 7.3, and the 7.0 → 7.3 move, which the app migrates itself [V].
+- All state lives in `/config`, the linuxserver home directory and the image's only volume. The app's data dir is `/config/.config/Creality/Creality Print/8.0/` for 8.0.x [V].
+- Settings, presets, printers and preferences survive `docker restart`, `docker rm` plus re-create, an upgrade and a downgrade within 7.3, and the 7.0 → 7.3 and 7.3 → 8.0 moves, which the app migrates itself [V]. The exception is a 7.3 config with a K3 selected, which crashes 8.0.0 (below).
 - The app writes every change to disk at once, so a hard kill loses no settings [V]. The only app state outside `/config` is the unsaved-project backup in `/tmp`. A re-create deletes it, and after a `docker restart` the app often doesn't offer it [V].
 - At every start the image repairs ownership after a `PUID`/`PGID` change. On a fresh volume only, it seeds `privacyInfo.json` and a `Creality.conf` (folders, plus the printer when `CP_PRINTER` is set). Later starts never touch `Creality.conf`.
 - The base image copies autostart and menus into `/config` once and rewrites a few desktop files every start. None of that touches the app's data.
@@ -15,10 +15,10 @@ Verified against: Creality Print 7.2.1, 7.3.1, 7.3.2 (source at v7.3.2 and v7.2.
 
 - Path: `${XDG_CONFIG_HOME:-$HOME/.config}/Creality/Creality Print/<data version>/` (`GUI_App::init_app_config`, `set_data_dir`) [V]. `HOME=/config`; neither the base nor `AppRun` sets `XDG_CONFIG_HOME` [V].
 - The data version is a CMake "data compatibility epoch" (`CREALITYPRINT_DATA_VERSION`), independent of the release version [V, source]:
-  - `7.3` for 7.3.x; `7.0` for 7.0–7.2.x; `6.0` for 6.x (before 7.3 it was always `<major>.0`).
+  - `8.0` for 8.0.x; `7.3` for 7.3.x; `7.0` for 7.0–7.2.x; `6.0` for 6.x (before 7.3 it was always `<major>.0`).
   - Builds whose `PROJECT_VERSION_EXTRA` contains "alpha" (the CMake default) add ` Alpha`. The official `…-Release.AppImage` doesn't.
 - `--datadir X` still appends `/Creality Print/<data version>` and skips the app's migration. `XDG_CONFIG_HOME` is the only redirection that keeps the migration [V, source]. The launcher passes neither. Linux has no portable mode (Creality Print #590).
-- Next to the version dirs: `.migration-7.3/` (`transaction.json`, `report.json`, `last-error.txt`) and `.migration-7.3.lock` [V].
+- Next to the version dirs: `.migration-<version>/` (`transaction.json`, `report.json`, `last-error.txt`) and `.migration-<version>.lock`, e.g. `.migration-8.0/` [V].
 - About 24 MB after the first run [V].
 
 | Content | Where, inside the data dir |
@@ -75,6 +75,8 @@ Outside `/config`, the app writes only to `/tmp` (`docker diff` after a first ru
 | `docker rm` + re-create, same `/config` | No wizard; printer, presets, preferences and the printer list kept [V; CI: `persistence.spec.js`]. The unsaved-project backup is lost |
 | Upgrade 7.3.1 → 7.3.2, and back | Same `7.3/` dir, settings kept both ways [V] |
 | Upgrade 7.2.1 (`7.0/`) → 7.3.1 (`7.3/`) | Migrated by the app; the old dir is left as it was [V] |
+| Upgrade 7.3.3 (`7.3/`) → 8.0.0 (`8.0/`), K1C | Migrated: printer, user presets, preferences and printer list kept [V] |
+| Upgrade 7.3.3 → 8.0.0, K3 selected | The app crashes on every start (below); 7.3.3 still starts on the same `/config` [V] |
 | `PUID`/`PGID` change | Repaired at start [V; CI: `persistence.spec.js`] |
 
 One exception: closing the app (SIGTERM) about 3.5 s into its very first start on a fresh `/config` once left a config the app called corrupt ("Detected corruption in the Creality Print configuration file, attempted to rebuild, please manually restart the software.") [V]. Closing it at 1, 2 or 4 s into a first start, or early in a later start, was harmless. The first start does one-off work (the migration check, about 2,000 vendor profile files, the first config rewrite) [I]. The idle timer never closes an app younger than 60 s; see [idle-quit.md](idle-quit.md).
@@ -94,32 +96,41 @@ One exception: closing the app (SIGTERM) about 3.5 s into its very first start o
 - `PresetUpdater::check_installed_vendor_profiles` reinstalls a vendor only when the bundled profile version is newer ("Never downgrade installed profiles"). It also removes vendors no longer enabled (except `Custom`) and wipes `~/.cache/CrealityPrint` [V, source].
   - 7.3.1 → 7.3.2: `system/Creality.json` went from `26.11.03.15` to `26.11.13.15`, about 2,050 files rewritten. `Custom.json` stayed [V].
   - Back to 7.3.1: the newer profiles stayed and the older app started with settings intact. Slicing was not tested [V].
-- `privacyInfo.json` is matched on the major version and rewritten to the exact version, so there is no new prompt within 7.x [V].
+- `privacyInfo.json` is matched on the major version and rewritten to the exact version, so there is no new prompt within a major version. After a move to a new one (7.3 → 8.0) the app asks again, also when the user declined before [V].
 - `Creality.conf` changes only in `app.version`, `header` and a few new keys [V].
 - A one-time preset-name migration (multi-extruder) runs unless `migration/preserve-user-presets` exists [V, source].
 
-### A new data version (7.0 → 7.3)
+### A new data version (7.3 → 8.0, 7.0 → 7.3)
 
-`DataMigration` (`DataDirectoryMigration.cpp`), on the first start of 7.3 [V, source]:
+`DataMigration` (`DataDirectoryMigration.cpp`), on the first start of a version with a new data dir [V, source]:
 
-1. It runs only when `7.3/` holds nothing but `log`, `cache` and `applock.data`.
-2. Sources are tried in order `7.0`, then `6.0`. The first with a parseable `Creality.conf` (or `.bak`) that has a string `app.version` wins.
+1. It runs only when the new dir holds nothing but `log`, `cache` and `applock.data`.
+2. Sources are tried newest first: `7.3`, `7.0`, `6.0` for 8.0; `7.0`, `6.0` for 7.3. The first with a parseable `Creality.conf` (or `.bak`) that has a string `app.version` wins.
 3. It waits up to 5 s for other `CrealityPrint` processes to exit.
-4. In a staging dir `.7.3.staging-<ts>` it:
+4. In a staging dir `.<version>.staging-<ts>` it:
    - copies `Creality.conf` (+ `.bak`), `extra_config.json`, `deviceInfo.json`, `user_info.json`, `privacyInfo.json`, the user presets and `filament_mixing/`;
    - installs the bundled `system/` profiles for Creality and every vendor in the old `models`;
    - validates every preset with the native parser. Invalid presets move to `migration/quarantine/`; none are dropped;
-   - renames staging to `7.3`, then writes `manifest.json` (`COMMITTED`) and `report.json`.
+   - renames staging to the new dir, then writes `manifest.json` (`COMMITTED`) and `report.json`.
 5. Logs, `ota/`, `plugins/`, `thumbnail_cache/`, `cloud_download_data/` and `shapes/` are not carried over. Cloud preset sync is held after a migration.
-6. On failure, `preserve_user_directory` copies `user/` and the root files without overwriting, writes `migration/user-fallback.json`, and the app starts anyway. Diagnostics: `.migration-7.3/`.
+6. On failure, `preserve_user_directory` copies `user/` and the root files without overwriting, writes `migration/user-fallback.json`, and the app starts anyway. Diagnostics: `.migration-<version>/`.
 7. `check_path` throws on a symlink in `Creality Print/`, in the version dir or in any file it walks. Symlinks above it (e.g. `/config/.config`) are not checked.
 
 Tested 7.2.1 → 7.3.1 [V]: the manifest named `source_directory` `7.0`. The report listed `Creality.conf`, `deviceInfo.json`, `privacyInfo.json` and the user's process preset (1 valid, 0 quarantined). The app opened in Prepare with the K1C and that preset, with no wizard. No file in `7.0/` changed. `download_path` was re-pointed to `7.3/cloud_download_data` because the old folder didn't exist; had it existed, the key would keep pointing into `7.0/` [I].
 
+Tested 7.3.3 → 8.0.0 [V]:
+
+- **K1C:** the app opened in Prepare with the K1C and no wizard. A changed preference, a LAN printer entry and two user presets (process and filament, 2 valid, 0 quarantined) were kept.
+- **K3: 8.0.0 can't start** (Creality Print #711). 8.0 replaced the single `Creality K3` machine preset, and its process and filament presets, with one set per nozzle (`Creality K3 0.4 nozzle`, …). It is the only printer changed this way.
+  - The migration copies the old names in `presets` unchanged. The app then exits at every start with "Invalid nozzle parameter schema: printer and preset type identities do not match", and the browser shows a black desktop.
+  - User presets based on the old K3 presets are quarantined, because their parent is gone.
+  - Going back to 7.3.3 works, as `7.3/` is unchanged. Renaming the three `presets` entries in `8.0/Creality.conf` to the per-nozzle names also lets 8.0.0 start.
+  - A fresh K3 setup works, also through `CP_PRINTER="Creality K3"`. On 7.3 that name had no per-nozzle profile, so the seed fell back to the wizard.
+
 ### Later data versions and downgrades
 
-- The rules are hard-coded for 7.3: any other data version throws "No migration rules registered for data version …", and the fallback copy also runs only for 7.3 [V, source]. A 7.4 or 8.0 data dir depends on Creality adding rules. Test that a 7.3 `/config` migrates before releasing such an image (see [decisions.md](decisions.md)).
-- The seed derives the data dir from the release version (`<major>.<minor>`). That matches 7.3.x. If a release ever keeps an older data version (say 7.4 still on `7.3`), a fresh volume would get its seed in an unused `7.4/` and the wizard would run [I].
+- The rules are hard-coded per data version, now 7.3 and 8.0: any other throws "No migration rules registered for data version …", and the fallback copy doesn't run either [V, source]. A later data dir depends on Creality adding rules. Test that a `/config` from the previous version migrates before releasing such an image (see [decisions.md](decisions.md)).
+- The seed derives the data dir from the release version (`<major>.<minor>`). That matches 7.3.x and 8.0.x. If a release ever keeps an older data version (say 8.1 still on `8.0`), a fresh volume would get its seed in an unused `8.1/` and the wizard would run [I].
 - An app with an older data version reads its own older dir and shows the state from before the upgrade [V, source].
 
 ## Ownership repair
@@ -141,9 +152,9 @@ CI (`persistence.spec.js`) restarts an existing `/config` with `PUID`/`PGID` 432
 
 `init-crealityprint-config` runs as root after the base's `init-config` and before `init-config-end`, so before the desktop starts [V, code].
 
-- **When:** only if no `Creality Print/<digit…>/` dir exists. Any existing data dir means the user has settings, or the app has a migration to run, and a seeded `Creality.conf` would make the app treat `7.3/` as initialised and skip that import [V, source].
-- **Where:** the full app version is parsed from the asset name in `/build_version` (e.g. `7.3.3.6461`); the data dir is `<major>.<minor>`. If the version can't be read, the init logs it and seeds nothing.
-- **`privacyInfo.json`**, copied from `/defaults/crealityprint/`: `{"list":[{"check":false,"version":"7.3.0.0"}]}`. It answers the "User Experience Improvement Program" (telemetry) prompt with Cancel. `check` is the user's answer, so never ship `true`. Any 7.x version matches, and the app rewrites it to the exact version [V].
+- **When:** only if no `Creality Print/<digit…>/` dir exists. Any existing data dir means the user has settings, or the app has a migration to run, and a seeded `Creality.conf` would make the app treat its data dir as initialised and skip that import [V, source].
+- **Where:** the full app version is parsed from the asset name in `/build_version` (e.g. `8.0.0.7721`); the data dir is `<major>.<minor>`. If the version can't be read, the init logs it and seeds nothing.
+- **`privacyInfo.json`**: one entry with `check: false` and the release's major version (`8.0.0.0` for 8.x). It answers the "User Experience Improvement Program" (telemetry) prompt with Cancel. `check` is the user's answer, so never ship `true`. The app accepts an answer for its own major version only and rewrites it to its exact version; `seed.spec.js` checks this [V].
 - **`Creality.conf`**, printed by `crealityprint-seed-config <version>`:
   - Always: `app.version`, plus `app.last_export_path` and `recent.last_opened_folder` set to the upload folder (`SELKIES_FILE_MANAGER_PATH`, else `FILE_MANAGER_PATH`, default `/config/Desktop`). The app's own setup wizard still runs.
   - With `CP_PRINTER` (and `CP_NOZZLE`, default `0.4`; `CP_REGION`, default `Europe`): it looks for `<printer> <nozzle> nozzle.json` in any vendor's `machine/` profiles in `/opt/crealityprint/resources/profiles`. It takes that profile's `default_print_profile` and first `default_filament_profile`, and checks that both preset files exist. Then it adds `app.region`, `app.is_first_install: "1"`, `firstguide.finish: "1"`, `models` and `presets`, which skips the wizard.
@@ -151,11 +162,11 @@ CI (`persistence.spec.js`) restarts an existing `/config` with `PUID`/`PGID` 432
 - If generation fails, the seeded dir is removed so the app starts clean. Either way `/config/.config/Creality` is re-owned to `abc`.
 - Later starts never touch `Creality.conf`. `CP_*` and a changed upload folder affect only a fresh volume.
 
-`CP_PRINTER="Creality K1C"` on 7.3.3 gives (checked by `seed.spec.js`, which also covers the plain and the unknown-printer seed) [V]:
+`CP_PRINTER="Creality K1C"` on 8.0.0 gives (checked by `seed.spec.js`, which also covers the plain and the unknown-printer seed) [V]:
 
 ```json
 {
-  "app": { "version": "7.3.3.6461", "last_export_path": "/config/Desktop",
+  "app": { "version": "8.0.0.7721", "last_export_path": "/config/Desktop",
            "region": "Europe", "is_first_install": "1" },
   "recent": { "last_opened_folder": "/config/Desktop" },
   "firstguide": { "finish": "1" },
