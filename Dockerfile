@@ -10,7 +10,7 @@ ARG BASE_IMAGE=ghcr.io/linuxserver/baseimage-selkies:debiantrixie@sha256:8a46d5b
 FROM ${BASE_IMAGE}
 
 # renovate: datasource=github-releases depName=CrealityOfficial/CrealityPrint
-ARG CREALITYPRINT_VERSION=v7.3.3
+ARG CREALITYPRINT_VERSION=v8.0.0
 
 # CI overrides title, description and licenses, and adds version, created, source and revision.
 LABEL org.opencontainers.image.title="Creality Print" \

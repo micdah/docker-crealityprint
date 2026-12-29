@@ -6,7 +6,6 @@
 
 readonly config_home="/config"
 readonly app_config_root="${config_home}/.config/Creality/Creality Print"
-readonly defaults_dir="/defaults/crealityprint"
 # The Selkies upload folder (Selkies reads SELKIES_FILE_MANAGER_PATH before FILE_MANAGER_PATH);
 # the app's Import/Export dialogs are pointed at it on first run.
 readonly upload_dir="${SELKIES_FILE_MANAGER_PATH:-${FILE_MANAGER_PATH:-${config_home}/Desktop}}"
@@ -81,7 +80,7 @@ repair_ownership() {
 }
 
 # Why: an app data dir that already exists (from any version) means the user has settings,
-# or the app has its own migration to run (7.0 -> 7.3). Seeding then would block that.
+# or the app has its own migration to run (e.g. 7.3 -> 8.0). Seeding then would block that.
 app_data_exists() {
   local existing_dir
   for existing_dir in "$app_config_root"/[0-9]*/; do
@@ -104,6 +103,16 @@ data_version() {
   echo "$version" | cut -d. -f1-2
 }
 
+# Decline the "User Experience Improvement Program" (telemetry) dialog. The app accepts an answer
+# for its own major version only, and then rewrites the entry to its full version.
+telemetry_opt_out() {
+  local app_version="$1"
+  local major_version="${app_version%%.*}"
+  jq -n \
+    --arg version "${major_version}.0.0.0" \
+    '{ list: [ { check: false, version: $version } ] }'
+}
+
 seed_first_run() {
   if app_data_exists; then
     return
@@ -119,8 +128,7 @@ seed_first_run() {
 
   log "first run: seeding ${data_dir}"
   mkdir -p "$data_dir"
-  # Declines the "User Experience Improvement Program" (telemetry) dialog.
-  cp "${defaults_dir}/privacyInfo.json" "${data_dir}/privacyInfo.json"
+  telemetry_opt_out "$app_version" > "${data_dir}/privacyInfo.json"
   if ! crealityprint-seed-config "$app_version" > "${data_dir}/Creality.conf"; then
     log "seed generation failed; removing the seed so the app starts clean"
     rm -rf "$data_dir"

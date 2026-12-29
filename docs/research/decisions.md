@@ -34,7 +34,7 @@ Not installed, on purpose:
 - **The optional gstreamer plugins** (`-gl`, `-libav`, `-plugins-bad`, `-tools`, `-x`). Both camera paths (MJPEG and WebRTC) work without them, and they cost about 250 MB [V, K1C]. `-plugins-base` and `-plugins-good` come in anyway as webkit dependencies.
 - **`vainfo`.** It re-arms the base's i965 probe, which picks the i965 VA driver on Intel Gen9 (UHD 630) and gives a black stream [V]. The base ships it, so the build purges it, and the smoke test fails if it is present.
 - **Firefox** (about 250 MB). It is only needed for Google/Apple login to Creality Cloud, which opens a browser inside the container. Email/password and QR-code login run in the app's own web view [V source; not tested with a real account].
-- **Variable UI fonts** (`fonts-adwaita`, Cantarell VF). The app's static FreeType crashes on variable fonts (Creality Print #607, #621, #637) [V, issues]. The base currently has none; its sans-serif is Noto Sans [V].
+- **Variable UI fonts** (`fonts-adwaita`, Cantarell VF). Up to 7.3.4 the app's static FreeType crashes on variable fonts (Creality Print #607, #621, #637) [V, issues]. 8.0 fixes the cause [V, binary], but the image has no need for one. The base currently has none; its sans-serif is Noto Sans [V].
 - **`libwx-perl`, `libmspack0` and locale generation**, which docker-orcaslicer has. Not needed: `libmspack` is bundled, and `AppRun` forces `LC_ALL=C` [V].
 
 ## Sharp UI on HiDPI screens
@@ -103,12 +103,12 @@ Not installed, on purpose:
 
 | Risk | Sign | What to do |
 |---|---|---|
-| A new data directory (7.4, 8.0, …) | Creality's migration rules are hard-coded for 7.3 [V, source] | Before releasing such an image, test that a 7.3 `/config` migrates |
+| A new data directory (8.1, 9.0, …) | Creality's migration rules are hard-coded per data version, and CI only starts from a fresh `/config` or one from the same image [V] | Before releasing such an image, test that a `/config` from the previous version migrates, for a K1C and for any printer whose preset names changed (8.0.0 crashes on a migrated K3; [persistence.md](persistence.md)) |
 | A release whose data directory isn't its `<major>.<minor>` | The init seeds `<major>.<minor>` of the release, but Creality sets the data directory separately (7.0–7.2 all used `7.0`). The seed would land in an unused directory and the wizard would run [I] | The seed e2e test fails (it finds two data directories) |
 | ABI drift in a base bump (pango, glib) | Crashes, e.g. in Preferences | CI runs e2e on every Renovate PR; also open Preferences, slice and open Preview by hand (not in CI) |
 | Asset naming changes | The build fails at asset selection | Adjust the regex in `build/fetch-crealityprint.sh` |
 | A base bump changes Selkies' DPI handling (the operator lock, the default-DPI rule, the output-scale model) | `CP_UI_SCALE` turns blurry again | `scale.spec.js` checks the Xwayland size and that UI Scaling is hidden |
-| A variable UI font in the base | The app crashes at start | CI smoke and e2e tests fail |
+| A variable UI font in the base | Up to 7.3.4 the app crashes at start; 8.0 has the fix, not tested with such a font | CI smoke and e2e tests fail |
 | A base bump changes the session contract (the session environment file, the autostart lock, `svc-selkies`, the menus) | Helpers can't reach the app, a second app starts, or boot hangs | `idle`, `watcher` and smoke tests; re-read `init-selkies-config` and `selkies-wm`'s `session.rs` ([base-image.md](base-image.md)) |
 | Upstream parks, or adds to, the idle input timers | `input.spec`'s wakeup samples move | Lower or raise its limit, re-measure the idle cost ([base-image.md](base-image.md)) |
 | Intel GPU hang after slicing on Mesa 26 (Creality Print #604) | The base moves to Mesa 26 (now 25.0.7) | `INTEL_DEBUG=noccs` |
